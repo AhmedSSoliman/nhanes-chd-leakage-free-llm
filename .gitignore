@@ -1,0 +1,12 @@
+# Data, outputs and generated documents stay out of git
+Dataset/
+Outputs-Tables-Figures-Models/
+.hf_cache/
+__pycache__/
+*.docx
+*.log
+*.err
+*.zip
+Manuscripts/v7/
+Implementation/CHD_AllModels_v6.ipynb
+Implementation/CHD_AllModels_v6.1.ipynb
