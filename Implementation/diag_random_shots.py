@@ -26,7 +26,7 @@ code = re.sub(r'"out_dir": "[^"]+"', f'"out_dir": "{scratch}"', src)
 code = code.replace('CHD_LLM_ENGINE", "hf"', 'CHD_LLM_ENGINE", "none"')
 cells = re.split(r'(?=^# %% \[Cell \d+\])', code, flags=re.M)
 keep = [c for c in cells if not c.startswith("# %%") or re.match(r"# %% \[Cell (3|5|30|32|33)\]", c)]
-g = {"__name__": "diag"}
+g = {"__name__": "diag", "__file__": str(PIPE)}   # lets the pipeline find the project folder
 with contextlib.redirect_stdout(io.StringIO()):
     exec(compile("\n".join(keep), str(PIPE), "exec"), g)
 eval_df, prompt, SYS, TARGET, CONFIG, SEED = (g["eval_df"], g["prediction_prompt"], g["PRED_SYSTEM"], g["TARGET"],
@@ -43,6 +43,7 @@ g["few_shot_block"] = lambda k, seed=None: _fixed_block(k, seed=_current_seed["s
 
 
 def participant_prompt(pos, row, k):
+    """P(Yes) prompt whose few-shot examples are drawn with a seed specific to this participant."""
     _current_seed["s"] = SEED + 1 + pos      # distinct from the pipeline's fixed seed
     return prompt(row, k, "yes_no")
 
@@ -102,6 +103,7 @@ drivers = drivers[drivers["Mode"] == "yes_no"].set_index(["Model", "Shots"])
 
 
 def boot_ci(y, p, n=1000, seed=SEED):
+    """95% bootstrap interval for AUROC, resampling cases and controls separately."""
     rng = np.random.default_rng(seed)
     i1, i0 = np.where(y == 1)[0], np.where(y == 0)[0]
     v = [roc_auc_score(y[b], p[b]) for b in (np.concatenate([rng.choice(i1, len(i1)), rng.choice(i0, len(i0))])

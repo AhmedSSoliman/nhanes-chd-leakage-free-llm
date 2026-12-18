@@ -32,7 +32,7 @@ setup = SRC[:SRC.index("\n", cut) + 1]
 cells = dict(zip(*[iter(re.split(r"(?m)^# %% \[Cell (\d+)\]\n", SRC)[1:])] * 2))
 c14 = cells["14"]
 defs14 = c14[:c14.index("X_all = df[ALL_FEATURES]")]
-g = {"__name__": "chd_setup"}
+g = {"__name__": "chd_setup", "__file__": str(HERE / "run_chd_v7.py")}   # lets the pipeline find the project folder
 exec(compile(setup, "run_chd_v7_setup", "exec"), g)
 exec(compile(defs14, "run_chd_v7_cell14", "exec"), g)
 
@@ -65,6 +65,7 @@ PRIOR_W = (len(ALL) + 1 - consensus) / len(ALL)                   # weight in (0
 
 
 def var_of(col):
+    """Map a transformed column name (one-hot or scaled) back to its source variable."""
     for v in sorted(ALL, key=len, reverse=True):
         if col == v or col.startswith(v + "_") or col.endswith("__" + v) or ("__" + v + "_") in col:
             return v
@@ -72,6 +73,7 @@ def var_of(col):
 
 
 def draw(n, seed):
+    """Stratified random sample of n training rows that always holds at least five cases."""
     if n >= len(train_df):
         return train_df
     sub, _ = train_test_split(train_df, train_size=n, stratify=train_df[TARGET], random_state=seed)
@@ -82,12 +84,14 @@ def draw(n, seed):
 
 
 def lasso_fit(Xt, y, seed):
+    """Fit an L1 logistic regression with the penalty chosen by cross-validated AUROC."""
     cv = min(3, int(y.sum()))
     return LogisticRegressionCV(Cs=12, penalty="l1", solver="liblinear", cv=cv, scoring="roc_auc",
                                 max_iter=5000, random_state=seed).fit(Xt, y)
 
 
 def lasso_rank(sub, seed):
+    """Rank variables by their largest absolute LASSO coefficient on this sample (random tie-break)."""
     prep = make_preprocessor("linear", NUM, CAT).fit(sub[ALL])
     Xt = pd.DataFrame(prep.transform(sub[ALL]), columns=[var_of(c) for c in prep.get_feature_names_out()])
     coef = pd.Series(np.abs(lasso_fit(Xt.values, sub[TARGET].values, seed).coef_[0]), index=Xt.columns)
@@ -97,6 +101,7 @@ def lasso_rank(sub, seed):
 
 
 def univariate_rank(sub, seed):
+    """Rank variables by how far their own AUROC on this sample is from 0.5."""
     y = sub[TARGET]
     sc = {}
     for c in ALL:
@@ -111,6 +116,7 @@ def univariate_rank(sub, seed):
 
 
 def topk_auc(sub, order, k):
+    """Test AUROC of a logistic regression trained on this sample with the top k variables of a ranking."""
     feats = list(order[:k])
     num = [f for f in feats if f in NUM]; cat = [f for f in feats if f in CAT]
     pipe = build_pipeline("linear", LogisticRegression(max_iter=5000), num, cat).fit(sub[feats], sub[TARGET])
@@ -118,6 +124,7 @@ def topk_auc(sub, order, k):
 
 
 def whole_feature(sub, seed):
+    """Test AUROC of models trained on all 48 variables of this sample (L2, LASSO, LASSO with LLM prior)."""
     prep = make_preprocessor("linear", NUM, CAT).fit(sub[ALL])
     names = [var_of(c) for c in prep.get_feature_names_out()]
     Xtr, Xte = prep.transform(sub[ALL]), prep.transform(test_df[ALL])

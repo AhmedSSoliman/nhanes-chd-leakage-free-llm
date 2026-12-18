@@ -40,7 +40,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from chd_wordcharts import Charts  # noqa: E402
 import chd_figures as F  # noqa: E402
 
-BASE = Path("/home/ahmed.soliman/blue_prismap-ai-core/Ahmed/DigitalTwins/MDT/CHD")
+BASE = Path(__file__).resolve().parents[1]   # the CHD project folder
 OUT_V7 = BASE / "Outputs-Tables-Figures-Models" / "outputs_v7"
 TAB = OUT_V7 / "tables"
 FIG = OUT_V7 / "figures"
@@ -65,6 +65,7 @@ class DocState:
     """Per-manuscript bookkeeping: native charts, numbering, and every display item for the front section."""
 
     def __init__(self):
+        """Start an empty document state: chart collector, front-section items and table/figure counters."""
         self.charts = Charts()
         self.items = []          # (group, kind, payload, caption)
         self.section = "Results"
@@ -73,6 +74,7 @@ class DocState:
 
 
 def _group(section_title: str) -> str:
+    """Return the front-section group (Proposed methodology, Results or Discussion) for a section heading."""
     for name, rx in SECTION_GROUPS:
         if rx.search(section_title):
             return name
@@ -80,10 +82,12 @@ def _group(section_title: str) -> str:
 
 
 def _strip_number(caption: str) -> str:
+    """Remove a leading 'Table N.' or 'Figure N.' so items can be renumbered automatically."""
     return re.sub(r"^(Table|Figure)\s+\d+\.\s*", "", caption)
 
 
 def _caption(doc: Document, text: str, italic: bool = True) -> None:
+    """Add a centred figure caption paragraph (italic, 9 pt)."""
     p = doc.add_paragraph()
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p.paragraph_format.space_after = Pt(8)
@@ -93,6 +97,9 @@ def _caption(doc: Document, text: str, italic: bool = True) -> None:
 
 
 def _render_native(doc: Document, panels_fn, caption: str) -> None:
+    """Draw one native Word figure (charts and/or shapes) from panels_fn, then its caption.
+
+    The figure is written as a text marker here and replaced by real chart XML when the document is saved."""
     try:
         panels = panels_fn()
     except FileNotFoundError as e:   # figure data not exported yet: only tolerated in explicit test builds
@@ -128,6 +135,7 @@ def shaded_matrix(doc: Document, df: pd.DataFrame, vmin: float, vmax: float, fmt
     tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
 
     def colour(v):
+        """Map a value to a hex fill colour on the table's colour scale (white for missing values)."""
         if pd.isna(v):
             return "FFFFFF"
         t = min(1.0, max(0.0, (v - vmin) / (vmax - vmin))) if vmax > vmin else 0.5
@@ -139,6 +147,7 @@ def shaded_matrix(doc: Document, df: pd.DataFrame, vmin: float, vmax: float, fmt
         return "".join(f"{int(round(x + (y - x) * u)):02X}" for x, y in zip(a, b))
 
     def put(cell, text, bold=False, size=7.5, fill=None):
+        """Write text into a table cell with the given size, weight and optional background fill."""
         p = cell.paragraphs[0]
         p.paragraph_format.space_after = Pt(0)
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -172,6 +181,7 @@ def add_table_figure(doc: Document, render_fn, caption: str) -> None:
 
 
 def _bullets(doc: Document, items: list) -> None:
+    """Add each string in items as a bulleted paragraph."""
     for t in items:
         doc.add_paragraph(t, style="List Bullet")
 
@@ -359,6 +369,7 @@ def leaderboard_table(df_uni: pd.DataFrame) -> pd.DataFrame:
              "Gemma-3-4B-IT": "Gemma-3-4B"}
 
     def name(m):
+        """Short display name for a leaderboard row, e.g. 'Phi-4-mini, P(Yes), 0-shot'."""
         if " | " not in m:
             return m
         model, mode, shots = m.split(" | ")
@@ -487,11 +498,13 @@ def _ix(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def _rng(vals, fmt="{:.2f}") -> str:
+    """Format a set of values as 'low to high' (or a single value when they are all equal)."""
     lo, hi = min(vals), max(vals)
     return fmt.format(lo) if abs(hi - lo) < 1e-12 else f"{fmt.format(lo)} to {fmt.format(hi)}"
 
 
 def overview_p1(summary, df_proto, df_bench, df_temp, df_assoc, df_port, df_ref) -> dict:
+    """Text of Paper 1's front section (brief, proposed work, contributions, interpretation), from the result tables."""
     proto, bench = _ix(df_proto), _ix(df_bench)
     temp, a = _ix(df_temp), df_assoc.set_index("Variable")
     orig, nm = proto.iloc[0], proto.iloc[1]
@@ -549,6 +562,7 @@ def overview_p1(summary, df_proto, df_bench, df_temp, df_assoc, df_port, df_ref)
 
 
 def overview_p2(model_names, df_pred, df_topk, df_critic, df_faith, df_uni, eff, ss, cs) -> dict:
+    """Text of Paper 2's front section, summarising all four LLM experiments from the result tables."""
     ssm = ss["means10"].loc[50:250]
     yn = df_pred[df_pred["Mode"] == "yes_no"]
     rs = rs_facts(TAB.parent / "diagnostics", yn[yn["AUROC"] < 0.5]["Model"].mode().iat[0])
@@ -613,6 +627,7 @@ def overview_p2(model_names, df_pred, df_topk, df_critic, df_faith, df_uni, eff,
 
 
 def overview_p3(model_names, df_pred, df_stack, df_eff, df_drv) -> dict:
+    """Text of Paper 3's front section (LLM prediction), from the result tables and diagnostics."""
     f = inversion_facts(df_pred, df_drv)
     rs = rs_facts(TAB.parent / "diagnostics", f["model"])
     wide = df_pred.pivot_table(index=["Model", "Shots"], columns="Mode", values="AUROC")
@@ -709,6 +724,7 @@ def small_sample_facts(diag_dir: Path) -> dict:
     sizes = [n for n in sorted(runs["n_train"].unique()) if n < n_full]
 
     def stat(d):      # paired differences: mean, 95% range across draws, share of draws above zero
+        """Summarise paired differences per training size: mean, 95% range across draws, share above zero."""
         g = d.groupby(level="n_train")
         return pd.DataFrame({"mean": g.mean(), "lo": g.quantile(0.025), "hi": g.quantile(0.975),
                              "win": g.apply(lambda x: (x > 0).mean())}).loc[sizes]
@@ -740,6 +756,7 @@ def small_sample_text(ss) -> str:
 
 
 def overview_p4(model_names, df_topk, df_biased, ss) -> dict:
+    """Text of Paper 4's front section (variable selection), including the small-sample experiment."""
     m10, dl = ss["means10"], ss["diff"][(10, "LASSO")]
     llm10 = m10["Language models (mean of 4)"]
     t = df_topk.set_index(["Learner", "Ranking"])
@@ -827,6 +844,7 @@ def critic_text(cs) -> str:
 
 
 def overview_p5(model_names, df_critic_agg, df_critic_full, cs) -> dict:
+    """Text of Paper 5's front section (causal critique), including the structured-prompt experiment."""
     c = _ix(df_critic_agg)
     kappa = c["Cohen's kappa"].values
     full = df_critic_full
@@ -876,6 +894,7 @@ def overview_p5(model_names, df_critic_agg, df_critic_full, cs) -> dict:
 
 
 def overview_p6(model_names, df_faith) -> dict:
+    """Text of Paper 6's front section (explanation faithfulness)."""
     f = df_faith
     g, u = f[f["Condition"] == "grounded"], f[f["Condition"] == "ungrounded"]
     return {
@@ -1461,10 +1480,12 @@ KAPPA_COL = "Cohen's kappa"
 
 
 def _top_label(df_full: pd.DataFrame, df_agg: pd.DataFrame) -> str:
+    """Return the category the language models used most often across all associations."""
     return df_full[list(_ix(df_agg).index)].stack().value_counts().index[0].replace("_", " ")
 
 
 def _confusion_tables(doc: Document, df_full: pd.DataFrame, df_agg: pd.DataFrame) -> None:
+    """Add one shaded confusion table per model: reference category against the model's label."""
     cats = ["risk_factor", "reverse_causation", "confounded_marker", "detection_bias", "no_meaningful_association"]
     short = {"risk_factor": "Risk factor", "reverse_causation": "Reverse causation", "confounded_marker": "Confounded",
              "detection_bias": "Detection bias", "no_meaningful_association": "Null", "unparsed": "Unparsed"}

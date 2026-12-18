@@ -20,6 +20,8 @@ import matplotlib
 matplotlib.use("Agg")
 
 # %% [Cell 3]
+# Imports, plotting style, helpers that save figures and tables, and the CONFIG dictionary that controls the whole
+# run (data path, seed, folds, bootstrap draws, LLM panel). Change settings here, nowhere else.
 import os, re, gc, json, time, hashlib, threading, warnings
 from pathlib import Path
 
@@ -64,6 +66,7 @@ def load_xgboost():
         return None, "disabled by the CHD_DISABLE_XGBOOST environment variable"
 
     def _import():
+        """Import xgboost afresh, dropping any partly imported copy left by an earlier failed attempt."""
         for name in [m for m in sys.modules if m == "xgboost" or m.startswith("xgboost.")]:
             del sys.modules[name]
         return importlib.import_module("xgboost")
@@ -94,8 +97,25 @@ warnings.filterwarnings("ignore")
 pd.set_option("display.max_columns", 50)
 pd.set_option("display.width", 160)
 
+# Project folder (the one holding Dataset/, Implementation/ and Outputs-Tables-Figures-Models/). It is found from this
+# file's location, or from the working directory when the code runs in a notebook or is executed by a diag_* script,
+# so the CHD folder can be moved or renamed without editing any path. Set CHD_ROOT to point somewhere else.
+def _chd_root():
+    """Return the CHD project folder: CHD_ROOT if set, else the nearest folder that contains Dataset/."""
+    if os.getenv("CHD_ROOT"):
+        return Path(os.environ["CHD_ROOT"]).resolve()
+    starts = [Path(__file__).resolve().parent] if "__file__" in globals() else []
+    for start in starts + [Path.cwd().resolve()]:
+        for d in [start, *start.parents]:
+            if (d / "Dataset" / "CoronaryHeartDisease.xlsx").exists():
+                return d
+    raise FileNotFoundError("CHD project folder not found: run from inside it or set CHD_ROOT")
+
+
+CHD_ROOT = _chd_root()
+
 CONFIG = {
-    "data_path": "/home/ahmed.soliman/blue_prismap-ai-core/Ahmed/DigitalTwins/MDT/CHD/Dataset/CoronaryHeartDisease.xlsx",
+    "data_path": str(CHD_ROOT / "Dataset" / "CoronaryHeartDisease.xlsx"),
     "sheet": "CoroHeartDis",
     "target": "CoronaryHeartDisease",
     "id_columns": ["SEQN"],          # identifiers: never used as predictors
@@ -103,7 +123,7 @@ CONFIG = {
     "n_folds": 5,
     "n_boot": 1000,
     "test_size": 0.20,
-    "out_dir": "/home/ahmed.soliman/blue_prismap-ai-core/Ahmed/DigitalTwins/MDT/CHD/Outputs-Tables-Figures-Models/outputs_v7",
+    "out_dir": str(CHD_ROOT / "Outputs-Tables-Figures-Models" / "outputs_v7"),
     "sample_sizes": [100, 250, 500, 1000, 2500, 5000, 10000],
     "sample_repeats": 5,
     "topk_grid": [2, 4, 6, 8, 10, 15, 20],
@@ -135,7 +155,7 @@ CONFIG = {
         "hf_batch_size": 2,
         "max_new_tokens": 400,
         "score_modes": ["verbalized", "yes_no"],   # stated probability and P(Yes) from token probabilities
-        "cache_path": "/home/ahmed.soliman/blue_prismap-ai-core/Ahmed/DigitalTwins/MDT/CHD/Outputs-Tables-Figures-Models/outputs_v7/llm_cache.jsonl",
+        "cache_path": str(CHD_ROOT / "Outputs-Tables-Figures-Models" / "outputs_v7" / "llm_cache.jsonl"),
         "eval_mode": "enriched",   # "enriched": 100 cases + 300 controls from the test split; "full_test": whole test split
         "eval_cases": 100,
         "eval_controls": 300,
@@ -190,6 +210,9 @@ def plain_log_ticks(ax, axis="y"):
     target.set_major_formatter(fmt); target.set_minor_formatter(fmt)
 
 # %% [Cell 5]
+# Load the NHANES workbook, add survey cycle from SEQN, apply the documented corrections (red-cell index labels,
+# duplicate cholesterol column, recodes), label every variable with a readable name and unit, and define the
+# predictor lists. Output: df (one row per adult) and the cleaning log.
 # Known variables: column -> (readable label, unit)
 DATA_DICT = {
     "Age": ("Age", "years"),
@@ -357,6 +380,7 @@ if len(dict_additions):
     print(header_); save_table(dict_additions.set_index("Column"), "00b_dictionary_additions")
 
 # %% [Cell 7]
+# Table 1: cases against controls, median (IQR) for numeric predictors and % for categorical ones.
 def table_one(df, num, cat, target):
     """Generate a Table 1 cohort summary comparing CHD cases and controls across numeric (median/IQR) and categorical (%) predictors."""
     rows = []
@@ -378,6 +402,7 @@ t1 = table_one(df, NUM_FEATURES, CAT_FEATURES, TARGET)
 save_table(t1.sort_values("SMD", key=np.abs, ascending=False), "01_table_one")
 
 # %% [Cell 8]
+# Distributions of key predictors in cases and controls (descriptive figure only, not used by any model).
 show_vars = [v for v in ["Age", "Total-Cholesterol", "HDL", "Triglycerides", "Glycohemoglobin", "Systolic",
                          "X60-sec-pulse", "Body-Mass-Index", "Red-Cell-Distribution-Width", "Creatinine", "GGT",
                          "White-Blood-Cells"] if v in df][:12]
@@ -396,6 +421,8 @@ fig.tight_layout()
 save_fig(fig, "fig01_predictors_by_status")
 
 # %% [Cell 10]
+# Leakage audit, part 1. Reproduce the published shortcut: NearMiss-2 undersampling on the WHOLE dataset before
+# splitting. Shows which variable it distorts most; this is what inflated earlier results.
 X_raw = raw.drop(columns=[TARGET] + [c for c in CONFIG["id_columns"] if c in raw])
 y_raw = raw[TARGET]
 X_raw_num = X_raw.select_dtypes("number")
@@ -439,6 +466,8 @@ save_fig(fig, "fig02_nearmiss_artifact")
 RESULTS["nearmiss_most_distorted"] = {"variable": worst, "corr_full": float(corr_full[worst]), "corr_nearmiss": float(corr_nm[worst])}
 
 # %% [Cell 12]
+# Leakage audit, part 2. The same random forest under four protocols, from resample-then-split (leaky) to
+# resampling inside training folds only, tested at natural prevalence. Output: 03_protocol_comparison.
 def threshold_metrics(y, p, thr=0.5):
     """Compute classification metrics (accuracy, precision, recall, F1, specificity) at a fixed probability threshold."""
     yhat = (p >= thr).astype(int)
@@ -478,6 +507,8 @@ RESULTS["original_accuracy"] = proto_df.iloc[0]["Accuracy"]
 RESULTS["nearmiss_natural_precision"] = proto_df.iloc[1]["Precision"]
 
 # %% [Cell 14]
+# Leakage-free benchmark. Preprocessing is fitted inside each training fold (imputation, log transform, scaling,
+# one-hot), seven model families are compared on the same five folds, and out-of-fold predictions are kept in OOF.
 def make_preprocessor(kind, num, cat):
     """'linear': impute, log1p on skewed variables, scale; one-hot. 'tree': impute numerics; one-hot. All fitted in fold."""
     from sklearn.impute import SimpleImputer
@@ -596,12 +627,14 @@ for name, (kind, est) in model_zoo().items():
     print(f"{name:<32s} AUROC {roc_auc_score(y_all, OOF[name]):.3f}   ({time.time()-t0:.0f}s elapsed)")
 
 # %% [Cell 15]
+# Benchmark leaderboard with bootstrap 95% intervals for AUROC and AUPRC, plus Brier score and calibration.
 leaderboard = pd.DataFrame({m: evaluate(y_all, p) for m, p in OOF.items()}).T
 leaderboard = leaderboard.sort_values("AUROC", ascending=False)
 save_table(leaderboard, "04_benchmark_leaderboard")
 RESULTS["leaderboard"] = leaderboard[["AUROC", "AUPRC", "Brier"]].astype(float).round(3).to_dict("index")
 
 # %% [Cell 16]
+# ROC and precision-recall curves of the out-of-fold predictions.
 def plot_roc_pr(oof, y, title, name, highlight=None):
     """Plot side-by-side ROC and Precision-Recall curves comparing out-of-fold predictions across models."""
     fig, axes = plt.subplots(1, 2, figsize=(14, 5.5))
@@ -626,6 +659,8 @@ plot_roc_pr(OOF, y_all, "Figure 4. Out-of-fold discrimination under leakage-free
             "fig04_roc_pr_benchmark", highlight=[GBM_NAME, "Logistic regression (L2)"])
 
 # %% [Cell 20]
+# Class-imbalance strategies (none, class weighting, random undersampling, NearMiss-2), each applied inside the
+# training folds only, so their effect on discrimination and calibration is measured honestly.
 # Each strategy: (sampler or None, whether to use class weighting)
 strategies = {
     "None": (None, False),
@@ -666,6 +701,7 @@ fig.tight_layout()
 save_fig(fig, "fig05_imbalance_strategies")
 
 # %% [Cell 22]
+# Calibration curves and decision-curve analysis (net benefit across risk thresholds) for the leading models.
 def net_benefit(y, p, thresholds):
     """Compute Decision Curve Analysis (DCA) net clinical benefit across a grid of risk thresholds."""
     n = len(y)
@@ -704,6 +740,8 @@ fig.tight_layout()
 save_fig(fig, "fig06_calibration_dca")
 
 # %% [Cell 24]
+# Performance by subgroup (age, income to poverty ratio, health insurance, diabetes and, when coded as text, sex)
+# with intervals and observed/expected ratios.
 subgroups = {
     "Age": pd.cut(df["Age"], [0, 44, 64, 120], labels=["<45", "45-64", ">=65"]),
     "Income to poverty ratio": pd.cut(df["Ratio-Family-Income-Poverty"], [-1, 1.3, 3.5, 10],
@@ -754,6 +792,8 @@ fig.tight_layout()
 save_fig(fig, "fig07_subgroups")
 
 # %% [Cell 26]
+# Age-adjusted odds ratio of CHD for every predictor. Inverse associations (e.g. lower cholesterol in cases) are
+# flagged as likely reverse causation from treatment after diagnosis. These ORs feed the causal-critique items.
 def age_adjusted_associations(df):
     """Fit age-adjusted logistic regression models for each predictor to quantify odds ratios and detect reverse-causation signatures."""
     rows = []
@@ -816,6 +856,7 @@ fig.suptitle("Figure 8. Lower cholesterol, pulse and blood pressure among cases 
 save_fig(fig, "fig08_associations_reverse_causation")
 
 # %% [Cell 28]
+# Temporal validation: train on earlier survey cycles, test on later ones, to check stability over time.
 if CONFIG["temporal"]["enabled"] and "Survey-Cycle" in ids:
     cyc = ids["Survey-Cycle"]
     cycles = sorted([c for c in cyc.unique() if c != "other"])
@@ -855,9 +896,12 @@ else:
     print("Section 9 skipped: no SEQN column, so survey cycles cannot be derived.")
 
 # %% [Cell 30]
+# LLM infrastructure: choose a local inference engine, cache every response on disk (so reruns reuse answers),
+# load one open-weight model at a time, and turn a participant record into text.
 def detect_engine(requested):
     """Pick an available local inference engine."""
     def has(mod):
+        """Return True if the module can be imported."""
         try:
             __import__(mod); return True
         except Exception:
@@ -1069,6 +1113,7 @@ class OpenLLM:
     def _yes_raw(self, prompts, system):
         """Extract next-token logits for Yes/No tokens from a single forward pass of the local inference engine."""
         def share(pairs):  # pairs of (token text, probability)
+            """P(Yes) / (P(Yes) + P(No)) from (token, probability) pairs; NaN if neither answer is among them."""
             y = sum(p for t, p in pairs if t.strip().lower() in ("yes", "y"))
             n = sum(p for t, p in pairs if t.strip().lower() in ("no", "n"))
             return y / (y + n) if (y + n) > 0 else np.nan
@@ -1167,6 +1212,8 @@ def make_llm(spec):
     return OpenLLM(spec, ENGINE)
 
 # %% [Cell 32]
+# Fixed split for all LLM experiments: an 80/20 train/test split and a 400-person evaluation set drawn from the
+# test split (100 cases, 300 controls). Every LLM and classical comparison uses these same participants.
 train_df, test_df = train_test_split(df, test_size=CONFIG["test_size"], stratify=df[TARGET], random_state=SEED)
 _rng = np.random.default_rng(SEED)
 eval_idx = np.concatenate([
@@ -1180,6 +1227,8 @@ print(f"Training split: {len(train_df):,} ({train_df[TARGET].sum()} cases)   "
       f"Shared evaluation set ({CONFIG['llm']['eval_mode']}): {len(eval_df):,} ({eval_df[TARGET].sum()} cases)")
 
 # %% [Cell 33]
+# Prompts for the four LLM experiments (prediction, variable selection, causal critique, explanation) and the
+# parsers that read a probability, an importance score or a category from the model's reply.
 PRED_SYSTEM = ("You are an experienced cardiologist and clinical epidemiologist. You give careful, calibrated "
                "probability estimates using only the information provided.")
 SELECT_SYSTEM = "You are an expert in cardiovascular epidemiology and clinical risk prediction."
@@ -1276,6 +1325,8 @@ print("Example prediction prompt (zero-shot, yes/no mode):\n")
 print(prediction_prompt(eval_df.iloc[0], 0, "yes_no"))
 
 # %% [Cell 35]
+# Experiment A reference: classical learning curves (logistic regression, gradient boosting) trained on 100 to
+# 10,000 rows, so each LLM result can be read as 'worth about N labelled rows'.
 def train_subsample(n, seed):
     """Stratified subsample of the training split with at least five cases."""
     if n >= len(train_df):
@@ -1312,6 +1363,8 @@ def equivalent_rows(auc):
     return int(reached.index.min()) if len(reached) else None
 
 # %% [Cell 37]
+# Experiment B reference: data-driven rankings of the 48 variables (LASSO, mutual information, GBM importance,
+# univariate AUROC) and an analyst's clinical prior, and the top-k evaluation used for every ranking.
 def var_of(colname):
     """Map a transformed column name back to its source variable."""
     for v in sorted(ALL_FEATURES, key=len, reverse=True):
@@ -1384,6 +1437,8 @@ def topk_auc(order, k, learner):
     return roc_auc_score(test_df[TARGET], pipe.predict_proba(test_df[feats])[:, 1])
 
 # %% [Cell 39]
+# Experiment C reference: the analyst's label for each of the 21 observed associations (risk factor, reverse
+# causation, confounded marker, detection bias or no meaningful association).
 REFERENCE_LABELS_ALL = {  # provisional analyst reference standard
     "Total-Cholesterol": "reverse_causation", "Systolic": "reverse_causation", "X60-sec-pulse": "reverse_causation",
     "Vigorous-work": "reverse_causation", "Moderate-work": "reverse_causation",
@@ -1402,6 +1457,8 @@ save_table(pd.DataFrame([{"Variable": v, "Observed association": association_tex
 print("Example critic prompt:\n\n" + critic_prompt("Total-Cholesterol"))
 
 # %% [Cell 41]
+# Experiment D reference: a gradient boosting model with exact TreeSHAP values for 40 test participants, and the
+# code that scores each claim in an explanation against those SHAP values.
 prep_x = make_preprocessor("tree", NUM_FEATURES, CAT_FEATURES).fit(train_df[ALL_FEATURES])
 Xs_tr = pd.DataFrame(prep_x.transform(train_df[ALL_FEATURES]), columns=prep_x.get_feature_names_out())
 Xs_te = pd.DataFrame(prep_x.transform(test_df[ALL_FEATURES]), columns=prep_x.get_feature_names_out(), index=test_df.index)
@@ -1501,6 +1558,8 @@ print("Example grounded explanation prompt:\n")
 print(explain_prompt(exp_ids[0], True)[:1500])
 
 # %% [Cell 43]
+# Run every enabled open-weight model through all four experiments, one model at a time, then free the GPU.
+# Results are collected in LLM_PRED, LLM_SELECT, LLM_CRITIC and the explanation lists.
 LLM_PRED = {}        # model -> {(mode, k): probabilities on eval_df}
 LLM_SELECT = {}      # model -> pd.Series of importance scores
 LLM_REASONS = {}     # model -> dict of reasons
@@ -1570,6 +1629,8 @@ else:
     print(f"LLM experiments skipped ({engine_msg}). Prompts are shown in each section.")
 
 # %% [Cell 45]
+# Experiment A results: AUROC, interval and Brier score for every model, scoring mode and shot count, and what
+# drives each score (correlation with the label and with age and other key predictors).
 def llm_score_drivers(preds, frame, features=("Age", "Glycohemoglobin", "Systolic", "Glucose")):
     """Spearman correlation of each LLM configuration's scores with the label and with key predictors.
 
@@ -1630,6 +1691,7 @@ ax.legend(fontsize=8, loc="lower right")
 save_fig(fig, "fig10_sample_efficiency")
 
 # %% [Cell 46]
+# Stacking test: does adding the best LLM score to full-data gradient boosting improve discrimination?
 # Does the best LLM score add information beyond the full-data gradient boosting model?
 if LLM_PRED:
     gbm_full = build_pipeline("tree", make_gbm()).fit(train_df[ALL_FEATURES], train_df[TARGET])
@@ -1653,6 +1715,8 @@ else:
     print("Skipped (requires LLM results).")
 
 # %% [Cell 48]
+# Experiment B results: top-k AUROC for every ranking, LLM rankings included, and where each method ranks the
+# known biased (reverse-causation) variables.
 all_rankings = dict(rankings)
 for name, s in LLM_SELECT.items():
     all_rankings[f"LLM-Select: {name}"] = s.reindex(ALL_FEATURES).fillna(0)
@@ -1697,6 +1761,7 @@ bias_vars = [v for v in ["Health-Insurance", "Total-Cholesterol", "X60-sec-pulse
 save_table(rank_all.rank(ascending=False, method="first").astype(int).loc[bias_vars], "13e_rank_of_biased_variables", round_=0)
 
 # %% [Cell 50]
+# Experiment C results: agreement of each model with the reference labels (Cohen's kappa, raw agreement).
 if LLM_CRITIC:
     crit = pd.DataFrame({"Variable": crit_vars, "Observed association": [association_text(v) for v in crit_vars],
                          "Reference": [REFERENCE_LABELS[v] for v in crit_vars]}).set_index("Variable")
@@ -1725,6 +1790,8 @@ else:
     print("No LLM results for Experiment C.")
 
 # %% [Cell 52]
+# Experiment D results: precision, recall and direction accuracy of explanation claims, with and without the
+# SHAP values given to the model, against a template explanation as reference.
 faith_rows = []
 for pid in exp_ids:
     _, claims = template_explanation(pid)
@@ -1755,6 +1822,8 @@ save_fig(fig, "fig15_explanation_faithfulness")
 RESULTS["faithfulness"] = faith_summary.round(3).reset_index().to_dict("records")
 
 # %% [Cell 54]
+# Unified comparison: every classical model, ensemble and LLM configuration scored on the same 400 participants,
+# with recalibrated Brier score and a paired bootstrap test of the AUROC difference against logistic regression.
 yv = eval_df[TARGET].values
 natural_prevalence = CONFIG["llm"]["eval_mode"] == "full_test"
 logit = lambda q: np.log(np.clip(q, 1e-4, 1 - 1e-4) / (1 - np.clip(q, 1e-4, 1 - 1e-4)))
@@ -1844,6 +1913,7 @@ RESULTS["unified"] = unified[["Family", "AUROC", "AUPRC", "Brier (recalibrated)"
     .astype({"AUROC": float}).round(3).reset_index().to_dict("records")
 
 # %% [Cell 55]
+# Figures for the unified comparison (AUROC with intervals for every model, ROC of the best model per family).
 FAMILY_COLORS = {"Classical ML": "#2E86C1", "Open-weight LLM": "#C0392B", "Ensemble": "#27AE60"}
 u = unified.reset_index()
 fig, axes = plt.subplots(1, 2, figsize=(17, max(5, 0.36 * len(u) + 1.5)), gridspec_kw={"width_ratios": [1.25, 1]})
@@ -1892,6 +1962,7 @@ else:
     print("Calibration and decision curves are shown only when CONFIG['llm']['eval_mode'] = 'full_test'.")
 
 # %% [Cell 58]
+# Save every trained classical model with a model card (data hash, features, training size, versions).
 import joblib, sklearn, platform, datetime
 MODEL_DIR = OUT / "models"; MODEL_DIR.mkdir(parents=True, exist_ok=True)
 slug = lambda s: "__".join(re.sub(r"[^A-Za-z0-9]+", "_", part).strip("_") for part in s.split("__"))   # keeps "__all_data"
@@ -1972,6 +2043,7 @@ save_table(pd.DataFrame(saved).set_index("Model"), "17a_saved_models")
 print(f"Saved to {MODEL_DIR.resolve()}")
 
 # %% [Cell 60]
+# Reload the saved models and score new participants, to check that the saved files reproduce the results.
 def load_model(name, models_dir=MODEL_DIR):
     """Load a saved classical pipeline and its model card."""
     pipe = joblib.load(Path(models_dir) / f"{slug(name)}.joblib")
@@ -2002,6 +2074,8 @@ print("\nExample: score_new_data('Logistic regression (L2)', raw.head(5)) ->",
       np.round(score_new_data("Logistic regression (L2)", raw.head(5)), 4))
 
 # %% [Cell 62]
+# Export the linear models as plain constants (JSON and a C header) for hardware use, and check that the
+# portable version gives the same predictions.
 LINEAR_EXPORT = ["Logistic regression (L2)", "LASSO logistic regression", "Age only (logistic)"]
 
 
@@ -2105,6 +2179,7 @@ print("Every exported linear model reproduces its pipeline from the constants al
 print(f"Files: {', '.join(sorted(p.name for p in MODEL_DIR.glob('*__portable.*')))}")
 
 # %% [Cell 63]
+# Write the numbers behind each manuscript figure to figure_data/, so the Word builder can draw native charts.
 # Figure source data: the numbers behind each manuscript figure, so the manuscripts can draw them as native,
 # editable Word charts. Curves are resampled on fixed grids to keep the charts light.
 FIGDATA = OUT / "figure_data"
@@ -2113,11 +2188,13 @@ GRID = np.linspace(0, 1, 101)
 
 
 def _roc_grid(y, p):
+    """True positive rate at each false positive rate in GRID (a light, fixed-size ROC curve for the charts)."""
     fpr, tpr, _ = roc_curve(y, p)
     return np.interp(GRID, fpr, tpr)
 
 
 def _pr_grid(y, p):
+    """Precision at each recall in GRID (a light, fixed-size precision-recall curve for the charts)."""
     prec, rec, _ = precision_recall_curve(y, p)
     order = np.argsort(rec)        # recall is decreasing in sklearn's output
     return np.interp(GRID, rec[order], prec[order])
@@ -2179,6 +2256,7 @@ pd.DataFrame({"FPR": GRID, **{f"{r['Model']} ({r['AUROC']:.3f})": _roc_grid(yv, 
 print(f"Figure source data: {len(list(FIGDATA.glob('*.csv')))} files in {FIGDATA}")
 
 # %% [Cell 64]
+# Write results_summary.json, the short machine-readable summary that the manuscripts and report read.
 RESULTS.update({"n": int(len(df)), "cases": int(y_all.sum()), "prevalence": float(y_all.mean()),
                 "predictors": ALL_FEATURES, "llm_engine": ENGINE,
                 "llm_models": list(LLM_PRED)})
@@ -2203,6 +2281,7 @@ display(Markdown("\n".join(lines)))
 print(f"\nAll figures: {FIG.resolve()}\nAll tables:  {TAB.resolve()}")
 
 # %% [Cell 67]
+# Zip the whole output folder with a time stamp, so every run can be traced later.
 import shutil
 stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M")
 archive = shutil.make_archive(str(OUT.resolve().parent / f"{OUT.name}_{stamp}"), "zip", root_dir=OUT)

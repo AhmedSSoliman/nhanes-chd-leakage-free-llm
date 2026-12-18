@@ -28,7 +28,7 @@ code = re.sub(r'"out_dir": "[^"]+"', f'"out_dir": "{scratch}"', src)
 code = code.replace('CHD_LLM_ENGINE", "hf"', 'CHD_LLM_ENGINE", "none"')
 cells = re.split(r'(?=^# %% \[Cell \d+\])', code, flags=re.M)
 keep = [c for c in cells if not c.startswith("# %%") or re.match(r"# %% \[Cell (3|5|30|32|33)\]", c)]
-g = {"__name__": "diag"}
+g = {"__name__": "diag", "__file__": str(PIPE)}   # lets the pipeline find the project folder
 with contextlib.redirect_stdout(io.StringIO()):
     exec(compile("\n".join(keep), str(PIPE), "exec"), g)
 eval_df, CACHE, prompt, SYS, TARGET, CONFIG = (g["eval_df"], g["CACHE"], g["prediction_prompt"], g["PRED_SYSTEM"],
@@ -80,6 +80,7 @@ pd.DataFrame(tops).to_csv(OUT / "yesno_top5_tokens.csv", index=False)
 
 
 def summarise(x):
+    """Summary of the Yes/No probability mass and score quality for one model and shot count."""
     from scipy.stats import spearmanr
     from sklearn.metrics import roc_auc_score
     return pd.Series({

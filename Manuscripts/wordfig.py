@@ -17,20 +17,25 @@ NS_WPS = 'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessin
 
 
 def e(v):
+    """Inches to EMU (the unit used by Office drawing XML)."""
     return int(round(v * EMU))
 
 
 # ------------------------------------------------------------------------------------------- shapes
 class Group:
+    """A drawing canvas of boxes, text and arrows saved as one editable Word shape group."""
     def __init__(self, width, height, first_id):
+        """Canvas of width x height inches; shape ids start after first_id."""
         self.w, self.h, self.nid, self.items = width, height, first_id, []
 
     def _id(self):
+        """Next unique shape id within the document."""
         self.nid += 1
         return self.nid
 
     @staticmethod
     def _para(text, sz=6.5, color=SUB, bold=False, italic=False, align="center", after=0):
+        """One text paragraph inside a shape, with size, colour, weight and alignment."""
         b = "<w:b/><w:bCs/>" if bold else ""
         i = "<w:i/><w:iCs/>" if italic else ""
         hs = int(round(sz * 2))
@@ -58,9 +63,11 @@ class Group:
             f'anchor="{anchor}" anchorCtr="0"><a:noAutofit/></wps:bodyPr></wps:wsp>')
 
     def text(self, x, y, w, h, lines, align="center", anchor="ctr"):
+        """Text box without fill or border."""
         self.box(x, y, w, h, lines, fill=None, line=None, geom="rect", align=align, anchor=anchor)
 
     def arrow(self, x1, y1, x2, y2, color="4B5563", dash=None, head=True, lw=1.25):
+        """Straight connector from (x1, y1) to (x2, y2), with an optional arrow head and dash."""
         sid = self._id()
         flip = (' flipH="1"' if x2 < x1 else "") + (' flipV="1"' if y2 < y1 else "")
         d = f'<a:prstDash val="{dash}"/>' if dash else ""
@@ -72,6 +79,7 @@ class Group:
             f'<a:solidFill><a:srgbClr val="{color}"/></a:solidFill>{d}{tail}</a:ln></wps:spPr><wps:bodyPr/></wps:wsp>')
 
     def drawing(self, doc_pr_id, name):
+        """The group as inline drawing XML, ready to place in a paragraph."""
         W, H = e(self.w), e(self.h)
         return (f'<w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{W}" cy="{H}"/>'
                 f'<wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="{doc_pr_id}" name="{escape(name)}" '
@@ -85,6 +93,7 @@ class Group:
 
 # ------------------------------------------------------------------------------------------- charts
 def _rich(text, sz, bold=False):
+    """Rich text XML for a chart or axis title (Arial, given size, optional bold)."""
     b = ' b="1"' if bold else ' b="0"'
     return (f'<c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="{sz}"{b}/></a:pPr><a:r>'
             f'<a:rPr lang="en-US" sz="{sz}"{b}><a:solidFill><a:srgbClr val="{INK}"/></a:solidFill>'
@@ -92,12 +101,14 @@ def _rich(text, sz, bold=False):
 
 
 def _txpr(sz, col=SUB):
+    """Text-properties XML (size and colour) for chart labels."""
     return (f'<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="{sz}" b="0"><a:solidFill>'
             f'<a:srgbClr val="{col}"/></a:solidFill><a:latin typeface="Arial"/><a:cs typeface="Arial"/>'
             f'</a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>')
 
 
 def _col(i):
+    """Spreadsheet column letter for a zero-based index below 26."""
     return chr(ord("A") + i)
 
 
@@ -176,6 +187,7 @@ def bar_chart(title, categories, series, y_title, y_max=None, num_fmt="0%", labe
 
 
 def chart_inline(rid, doc_pr_id, name, w, h):
+    """Inline drawing XML that places chart rid in the text at the given size in inches."""
     return (f'<w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{e(w)}" cy="{e(h)}"/>'
             f'<wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="{doc_pr_id}" name="{escape(name)}" '
             f'descr="{escape(name)} (editable chart)"/><wp:cNvGraphicFramePr/>'
@@ -191,6 +203,7 @@ class Package:
     """In-memory docx: add charts, ensure namespaces, write back atomically."""
 
     def __init__(self, path):
+        """Open a .docx as a set of zip parts that can be edited in memory."""
         self.path = path
         z = zipfile.ZipFile(path)
         self.parts = {n: z.read(n) for n in z.namelist()}
@@ -199,6 +212,7 @@ class Package:
         self.doc = self.parts["word/document.xml"].decode()
 
     def ensure_group_namespaces(self):
+        """Declare the shape-group namespaces on the document root if they are missing."""
         head_end = self.doc.find(">", self.doc.find("<w:document"))
         head = self.doc[:head_end]
         add = [ns for ns in (NS_WPG, NS_WPS) if ns.split("=")[0] not in head]
@@ -206,10 +220,12 @@ class Package:
             self.doc = self.doc[:head_end] + " " + " ".join(add) + self.doc[head_end:]
 
     def next_chart_number(self):
+        """Number for the next chart part (one more than the highest already in the package)."""
         nums = [int(m) for n in self.parts for m in re.findall(r"^word/charts/chart(\d+)\.xml$", n)]
         return max(nums, default=0) + 1
 
     def add_chart(self, chart_xml, xlsx, rid):
+        """Add a chart part, its embedded workbook and their relationships to the package."""
         k = self.next_chart_number()
         self.parts[f"word/charts/chart{k}.xml"] = chart_xml.encode() if isinstance(chart_xml, str) else chart_xml
         self.parts[f"word/embeddings/Microsoft_Excel_Worksheet{k}.xlsx"] = xlsx
@@ -233,6 +249,7 @@ class Package:
         return k
 
     def save(self):
+        """Write the package back to its .docx path (via a temporary file, then replace)."""
         self.parts["word/document.xml"] = self.doc.encode()
         tmp = self.path.with_suffix(".tmp.docx")
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
@@ -242,5 +259,6 @@ class Package:
 
 
 def figure_paragraph(drawing_xml, after=120):
+    """Centred paragraph that holds one drawing and stays with the caption that follows it."""
     return (f'<w:p><w:pPr><w:keepNext/><w:spacing w:before="120" w:after="{after}"/><w:jc w:val="center"/></w:pPr>'
             f'<w:r>{drawing_xml}</w:r></w:p>')

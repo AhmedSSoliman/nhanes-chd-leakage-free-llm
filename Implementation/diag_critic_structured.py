@@ -32,7 +32,7 @@ code = code.replace('CHD_LLM_ENGINE", "hf"', 'CHD_LLM_ENGINE", "none"')
 os.environ["CHD_LLM_ENGINE"] = "none"
 cells = re.split(r'(?=^# %% \[Cell \d+\])', code, flags=re.M)
 keep = [c for c in cells if not c.startswith("# %%") or re.match(r"# %% \[Cell (3|5|30|32|33)\]", c)]
-g = {"__name__": "diag"}
+g = {"__name__": "diag", "__file__": str(PIPE)}   # lets the pipeline find the project folder
 with contextlib.redirect_stdout(io.StringIO()):
     exec(compile("\n".join(keep), str(PIPE), "exec"), g)
 SEED, CATS = g["SEED"], list(g["CATEGORIES"])
@@ -79,6 +79,7 @@ CONTEXT = ("Data: a cross-sectional US national health examination survey of adu
 
 
 def definitions_prompt(v, cats=CATS):
+    """Critique prompt with a written definition of every category but no worked examples."""
     label = g["DATA_DICT"][v][0]
     return (f"{CONTEXT}\n\nCategories:\n" + "\n".join(f"- {c}: {DEFINITIONS[c]}" for c in cats)
             + f"\n\nVariable: {label}\nObserved age-adjusted association with the outcome: {g['association_text'](v)}\n\n"
@@ -87,6 +88,7 @@ def definitions_prompt(v, cats=CATS):
 
 
 def structured_prompt(v, cats=CATS):
+    """Critique prompt with category definitions plus one worked example per category from other diseases."""
     label = g["DATA_DICT"][v][0]
     ex = "\n\n".join(
         f"Example (outcome: diagnosed {EXAMPLES[c][0]})\nVariable: {EXAMPLES[c][1]}\nObserved age-adjusted association: "
@@ -141,6 +143,7 @@ boot = [rng.integers(0, len(VARS), len(VARS)) for _ in range(5000)]
 
 
 def kappas(y, p):
+    """Cohen's kappa between reference labels y and model labels p on every bootstrap resample."""
     with np.errstate(all="ignore"):
         return np.array([cohen_kappa_score(y[b], p[b]) for b in boot])
 

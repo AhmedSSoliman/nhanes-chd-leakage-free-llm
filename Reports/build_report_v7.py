@@ -28,23 +28,28 @@ NICE = {"Total-Cholesterol": "total cholesterol", "X60-sec-pulse": "resting puls
 
 
 def nice(v):
+    """Readable name for a variable: the report's own label if it has one, else the column name in words."""
     return NICE.get(v, v.replace("-", " ").lower())
 
 
 def t(name, **kw):
+    """Read one pipeline result table from outputs_v7/tables."""
     return pd.read_csv(TAB / name, **kw)
 
 
 def ci(s):
+    """Write an interval such as '0.80-0.85' as '0.80 to 0.85'."""
     return s.replace("-", " to ") if isinstance(s, str) and s.count("-") == 1 else s
 
 
 def rng(vals, fmt="{:.2f}"):
+    """Format the non-missing values as 'low to high'."""
     vals = [v for v in vals if pd.notna(v)]
     return f"{fmt.format(min(vals))} to {fmt.format(max(vals))}"
 
 
 def P(doc, text, bold_lead=None):
+    """Add a paragraph, optionally starting with a bold lead-in phrase."""
     p = doc.add_paragraph()
     if bold_lead:
         p.add_run(bold_lead).bold = True
@@ -53,6 +58,7 @@ def P(doc, text, bold_lead=None):
 
 
 def main():
+    """Build the v7 project report from the pipeline outputs and save it in Reports/."""
     s = json.loads((OUT / "results_summary.json").read_text())
     proto = t("03_protocol_comparison.csv", index_col=0)
     bench = t("04_benchmark_leaderboard.csv", index_col=0)

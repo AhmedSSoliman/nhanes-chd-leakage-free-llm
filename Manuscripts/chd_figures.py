@@ -25,6 +25,7 @@ W1, W2, H2 = 6.4, 3.2, 2.9      # page-wide panel width; half-width panel width 
 
 
 def fd(name):
+    """Read one figure-data CSV written by the pipeline (Cell 63); stop with a clear message if it is missing."""
     p = FD / name
     if not p.exists():
         raise FileNotFoundError(f"{p} is missing: rerun run_chd_v7.py (Cell 63 exports figure data)")
@@ -32,11 +33,13 @@ def fd(name):
 
 
 def chart(spec, w, h, name):
+    """Package a chart (XML and embedded workbook) as one figure panel of the given size in inches."""
     xml, xlsx = spec
     return ("chart", xml, xlsx, w, h, name)
 
 
 def _ci(col):
+    """Split a column of 'low-high' interval strings into arrays of lower and upper limits."""
     lo_hi = col.str.split("-", expand=True).astype(float)
     return lo_hi[0].values, lo_hi[1].values
 
@@ -65,6 +68,7 @@ def _flow(title_boxes, foot=None, width=6.5, box_h=1.05, top_title=None):
 
 
 def design_p1(summary):
+    """Methodology diagram for Paper 1 (cohort, leakage audit, benchmark, checks), as editable shapes."""
     g = _flow([
         ("NHANES cohort", [f"{summary['n']:,} adults, 9 cycles", f"{summary['cases']:,} CHD cases "
                            f"({summary['prevalence']:.1%})", f"{len(summary['predictors'])} routine predictors"]),
@@ -77,6 +81,7 @@ def design_p1(summary):
 
 
 def design_p2(model_names, eff, topk):
+    """Methodology diagram for Paper 2: the four LLM experiments and their classical references."""
     lr = eff.xs("Logistic regression (L2)", level=0)[("AUROC (eval set)", "mean")]
     t = topk.set_index(["Learner", "Ranking"])
     cp = t.loc[("Logistic regression", "Clinical prior (analyst)"), "4"]
@@ -114,6 +119,7 @@ def design_p2(model_names, eff, topk):
 
 
 def design_p3():
+    """Methodology diagram for Paper 3 (evaluation set, prompts, scoring, anchoring, diagnostics)."""
     g = _flow([
         ("Evaluation set", ["400 test participants", "100 cases, 300 controls", "48 predictors as text"]),
         ("Prompt", ["k = 0, 8, 16, 32", "balanced examples", "from the training split"]),
@@ -125,6 +131,7 @@ def design_p3():
 
 
 def design_p4():
+    """Methodology diagram for Paper 4 (variable scoring, rankings, top-k evaluation)."""
     g = _flow([
         ("48 predictors", ["label and unit only", "no patient records"]),
         ("LLM scoring", ["importance 0-10", "with a short reason", "one prompt per variable"]),
@@ -136,6 +143,7 @@ def design_p4():
 
 
 def design_p5():
+    """Methodology diagram for Paper 5 (associations, critique, categories, agreement)."""
     g = _flow([
         ("21 associations", ["age-adjusted OR", "with 95% CI", "from NHANES"]),
         ("LLM critique", ["one prompt each", "JSON category", "and reason"]),
@@ -147,6 +155,7 @@ def design_p5():
 
 
 def design_p6():
+    """Methodology diagram for Paper 6 (participants, SHAP, explanations, claim scoring)."""
     g = _flow([
         ("40 participants", ["stratified test", "sample"]),
         ("XGBoost + SHAP", ["leakage-free model", "exact TreeSHAP", "per variable"]),
@@ -159,6 +168,7 @@ def design_p6():
 
 # ============================================================================ Paper 1 results
 def fig_nearmiss(summary):
+    """Bar charts showing how NearMiss-2 changes the controls for the most distorted variable."""
     var = summary["nearmiss_most_distorted"]["variable"]
     d = pd.read_csv(TAB / "02_nearmiss_most_distorted.csv").set_index("Group").reindex(
         ["All controls", "NearMiss-2 controls", "Cases"])
@@ -174,6 +184,7 @@ def fig_nearmiss(summary):
 
 
 def fig_roc_pr():
+    """Out-of-fold ROC and precision-recall curves for the classical benchmark."""
     s = fd("fig04_summary.csv").set_index("Model")
     roc, pr = fd("fig04a_roc.csv"), fd("fig04b_pr.csv")
     models = list(s.index)
@@ -191,6 +202,7 @@ def fig_roc_pr():
 
 
 def fig_calibration_dca():
+    """Calibration (reliability) curves and decision-curve net benefit."""
     cal, dca = fd("fig06a_calibration.csv"), fd("fig06b_dca.csv")
     models = list(dict.fromkeys(cal["Model"]))
     a = xy_chart("A. Reliability (deciles of risk)",
@@ -207,6 +219,7 @@ def fig_calibration_dca():
 
 
 def fig_associations():
+    """Age-adjusted odds ratios with 95% CI for every predictor."""
     a = pd.read_csv(TAB / "08_age_adjusted_associations.csv")
     a = a[a["Variable"] != "Age"].sort_values("OR", ascending=False)       # largest at the bottom of the bars
     lab = (a["Variable"] + " (" + a["Contrast"] + ")").tolist()
@@ -234,6 +247,7 @@ def fig_associations():
 
 
 def fig_temporal():
+    """CHD prevalence by survey cycle and AUROC on later held-out cycles."""
     c = fd("fig09a_cycles.csv")
     a = bar_chart("A. CHD prevalence by survey cycle", c["Survey cycle"].tolist(),
                   [dict(name="Prevalence", values=c["prevalence"].tolist(),
@@ -250,6 +264,7 @@ def fig_temporal():
 
 # ============================================================================ Papers 2-6 results
 def fig_unified():
+    """AUROC with 95% CI for every model on the shared set, and ROC of the best model per family."""
     u = pd.read_csv(TAB / "16a_unified_leaderboard.csv").sort_values("AUROC")
     lo, hi = _ci(u["AUROC 95% CI"])
     a = bar_chart("A. AUROC on the shared evaluation set (95% CI; bars start at 0.5)", u["Model"].tolist(),
@@ -266,6 +281,7 @@ def fig_unified():
 
 
 def fig_sample_efficiency(eff, pred):
+    """Classical learning curves with every LLM configuration placed at its number of examples."""
     sers = []
     for i, (m, g) in enumerate(eff.groupby(level=0)):
         g = g.droplevel(0)
@@ -286,6 +302,7 @@ def fig_sample_efficiency(eff, pred):
 
 
 def fig_topk(topk):
+    """Top-k test AUROC by ranking method, one panel per learner."""
     panels = []
     ks = [c for c in topk.columns if c not in ("Learner", "Ranking")]
     for letter, learner in zip("AB", list(dict.fromkeys(topk["Learner"]))):
@@ -311,6 +328,7 @@ def fig_small_sample(ss):
             "Random": ORANGE}
 
     def line(name, y, colour, **kw):
+        """One line series for the small-sample chart."""
         return dict(name=name, x=[int(n) for n in y.index], y=y.tolist(), colour=colour, width=1.5, **kw)
 
     age = line("Age only", m["Age only"], GREY, dash="dash")
@@ -347,6 +365,7 @@ def rank_agreement(rank_all):
 
 
 def fig_shap():
+    """Mean absolute SHAP value per variable, coloured by the direction of its effect."""
     s = fd("fig11_shap_importance.csv").head(18).iloc[::-1]
     d = s["Direction (corr of value with SHAP)"]
     cols = [RED if v > 0.1 else BLUE if v < -0.1 else GREY for v in d.fillna(0)]
@@ -358,6 +377,7 @@ def fig_shap():
 
 
 def fig_faithfulness(faith):
+    """Faithfulness metrics of grounded and ungrounded explanations for each model."""
     f = faith[faith["Condition"] != "reference"]
     cats = (f["Generator"] + " / " + f["Condition"]).tolist()
     metrics = ["Claim precision (top 5)", "Top-3 recall", "Direction accuracy", "Unsupported claims"]
@@ -368,4 +388,5 @@ def fig_faithfulness(faith):
 
 
 def load_summary():
+    """Read results_summary.json written by the pipeline."""
     return json.loads((OUT_V7 / "results_summary.json").read_text())

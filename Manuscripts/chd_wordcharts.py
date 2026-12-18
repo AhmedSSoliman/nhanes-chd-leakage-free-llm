@@ -24,10 +24,12 @@ NS = ('xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" '
 
 
 def _num(v):
+    """Number as chart XML text; blank for missing or infinite values."""
     return "" if v is None or (isinstance(v, float) and not np.isfinite(v)) else repr(float(v))
 
 
 def _col(i):
+    """Spreadsheet column letters for a zero-based index (0 -> A, 26 -> AA)."""
     s = ""
     i += 1
     while i:
@@ -37,22 +39,26 @@ def _col(i):
 
 
 def _cache(vals):
+    """Numeric cache XML so Word can draw the chart without opening the embedded workbook."""
     pts = "".join(f'<c:pt idx="{i}"><c:v>{_num(v)}</c:v></c:pt>' for i, v in enumerate(vals) if _num(v) != "")
     return f'<c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="{len(vals)}"/>{pts}</c:numCache>'
 
 
 def _strcache(vals):
+    """Text (category) cache XML for a chart series."""
     pts = "".join(f'<c:pt idx="{i}"><c:v>{escape(str(v))}</c:v></c:pt>' for i, v in enumerate(vals))
     return f'<c:strCache><c:ptCount val="{len(vals)}"/>{pts}</c:strCache>'
 
 
 def _ln(colour, w=1.5, dash=None):
+    """Line style XML: colour, width in points and optional dash."""
     d = f'<a:prstDash val="{dash}"/>' if dash else ""
     return f'<a:ln w="{int(w * 12700)}" cap="rnd"><a:solidFill><a:srgbClr val="{colour}"/></a:solidFill>{d}<a:round/></a:ln>'
 
 
 def _axis(ax_id, cross_id, pos, title, lo=None, hi=None, fmt="General", log=False, grid=True, cross_at=None,
           delete=False, kind="val", crosses="autoZero", tick_labels="nextTo", major=None):
+    """XML for one chart axis (value or category) with scaling, title, number format and gridlines."""
     scal = (f'<c:scaling>{"<c:logBase val=\"10\"/>" if log else ""}<c:orientation val="minMax"/>'
             f'{f"<c:max val=\"{hi}\"/>" if hi is not None else ""}{f"<c:min val=\"{lo}\"/>" if lo is not None else ""}'
             f'</c:scaling>')
@@ -72,6 +78,7 @@ def _axis(ax_id, cross_id, pos, title, lo=None, hi=None, fmt="General", log=Fals
 
 
 def _wrap(title, plot, legend=True, legend_pos="b"):
+    """Wrap a plot area in a complete chart XML document with title and legend."""
     leg = (f'<c:legend><c:legendPos val="{legend_pos}"/><c:overlay val="0"/>{_txpr(700)}</c:legend>'
            if legend else "")
     ttl = (f'<c:title>{_rich(title, 900, True)}<c:overlay val="0"/></c:title><c:autoTitleDeleted val="0"/>'
@@ -85,6 +92,7 @@ def _wrap(title, plot, legend=True, legend_pos="b"):
 
 
 def _xlsx(fill):
+    """Build the embedded workbook that holds a chart's data, filled by fill(ws)."""
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Sheet1"
@@ -101,6 +109,7 @@ def xy_chart(title, series, x_title, y_title, x_range=(None, None), y_range=(Non
     n = max(len(s["x"]) for s in series)
 
     def fill(ws):
+        """Write the chart's series into the embedded worksheet, in the layout the chart XML refers to."""
         for k, s in enumerate(series):
             cx, cy = 2 * k + 1, 2 * k + 2
             ws.cell(1, cx, f"{s['name']} (x)")
@@ -139,6 +148,7 @@ def bar_chart(title, categories, series, value_title, horizontal=False, value_ra
     n = len(categories)
 
     def fill(ws):
+        """Write the chart's series into the embedded worksheet, in the layout the chart XML refers to."""
         ws.cell(1, 1, "")
         c = 2
         for s in series:
@@ -210,16 +220,19 @@ class Charts:
     """Collects chart and shape drawings for one document, then writes them in place of marker paragraphs."""
 
     def __init__(self):
+        """Start with no pending figures."""
         self.pending = {}      # marker -> list of panels: ("chart", xml, xlsx, w, h, name) | ("shapes", Group, name)
         self.n = 0
 
     def marker(self, panels):
+        """Remember a figure's panels and return the text marker that stands for it in the document."""
         self.n += 1
         key = f"[[NATIVE-FIGURE-{self.n:03d}]]"
         self.pending[key] = panels
         return key
 
     def write(self, path):
+        """Replace every figure marker in the saved document with its native charts and shapes."""
         import re
         pkg = Package(Path(path))
         pkg.ensure_group_namespaces()

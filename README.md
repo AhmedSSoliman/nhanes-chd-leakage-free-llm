@@ -1,1 +1,49 @@
-# nhanes-chd-leakage-free-llm
+# CHD: leakage-free ML and small open-weight LLMs on NHANES
+
+Detection of prevalent coronary heart disease (CHD) from NHANES survey data (37,079 adults, 48 predictors), with
+a leakage-free classical benchmark and four tests of small open-weight language models. The results feed six
+papers and one project report. The longer description is in `README.docx`.
+
+## Layout
+
+| Folder | Contents |
+|---|---|
+| `Dataset/` | `CoronaryHeartDisease.xlsx` (not in git) |
+| `Implementation/` | `run_chd_v7.py` (main pipeline) and `CHD_AllModels_v7.ipynb` (the same steps as a notebook); `diag_*.py` follow-up analyses; `submit_*.slurm` job scripts |
+| `Implementation/logs/` | Slurm logs (not in git) |
+| `Outputs-Tables-Figures-Models/outputs_v7/` | tables, figure data, figures, saved models, LLM response cache, `results_summary.json`, `diagnostics/` (not in git) |
+| `Manuscripts/` | `build_all_manuscripts_v7.py` builds the six papers into `Manuscripts/v7/`; `chd_figures.py`, `chd_wordcharts.py` and `wordfig.py` draw native Word charts |
+| `Reports/` | `build_report_v7.py` builds the v7 project report |
+| `archive/` | v6 papers, notebooks and outputs, older v7 output snapshots (not in git) |
+
+No path in the code is tied to where the folder sits: scripts find the project folder from their own location
+(set `CHD_ROOT` to override).
+
+## Running
+
+Main pipeline (GPU, about 10 minutes with the LLM cache, about 75 minutes without it). It rewrites `outputs_v7/`
+and then rebuilds the six papers:
+
+    cd Implementation && sbatch submit_chd_v7.slurm
+
+Follow-up analyses, each writing to `outputs_v7/diagnostics/`:
+
+| Script | What it tests | Job script |
+|---|---|---|
+| `diag_yesno_mass.py` | Probability mass on Yes and No in the P(Yes) scores | `submit_diag_yesno.slurm` |
+| `diag_random_shots.py` | Per-participant instead of fixed few-shot examples | `submit_diag_random_shots.slurm` |
+| `diag_small_sample_selection.py` (+ `diag_small_sample_age_only.py`) | Variable selection with 50 training rows up to the full training split | `submit_diag_small_sample.slurm` |
+| `diag_critic_structured.py` | Definitions-only and structured prompts for the causal critique | `submit_diag_critic_structured.slurm` |
+| `diag_age_by_subgroup.py` | Spread of age and age-only AUROC per subgroup (CPU, run directly) | none |
+
+Submit every job from `Implementation/`; logs go to `Implementation/logs/`.
+
+Papers and report only (no GPU, about a minute), after any change to the builders:
+
+    python Manuscripts/build_all_manuscripts_v7.py
+    python Reports/build_report_v7.py
+
+The papers are generated: edit the builders, never the Word files. Numbers are read from `outputs_v7` at build
+time, and the build stops if a rerun reverses a finding stated in the text.
+
+Python environment: `/blue/prismap-ai-core/Ahmed/envs/prismap_digitaltwin_env`.
