@@ -47,3 +47,8 @@ The papers are generated: edit the builders, never the Word files. Numbers are r
 time, and the build stops if a rerun reverses a finding stated in the text.
 
 Python environment: `/blue/prismap-ai-core/Ahmed/envs/prismap_digitaltwin_env`.
+
+## Licence
+
+The code is released under the MIT License (see `LICENSE`). It does not cover the NHANES data, which are
+public and distributed by the US National Center for Health Statistics.
