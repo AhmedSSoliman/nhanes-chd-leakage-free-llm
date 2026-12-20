@@ -119,7 +119,7 @@ def design_p2(model_names, eff, topk):
 
 
 def design_p3():
-    """Methodology diagram for Paper 3 (evaluation set, prompts, scoring, anchoring, diagnostics)."""
+    """Methodology diagram for Experiment A of Paper 2 (evaluation set, prompts, scoring, anchoring, diagnostics)."""
     g = _flow([
         ("Evaluation set", ["400 test participants", "100 cases, 300 controls", "48 predictors as text"]),
         ("Prompt", ["k = 0, 8, 16, 32", "balanced examples", "from the training split"]),
@@ -127,11 +127,11 @@ def design_p3():
         ("Anchoring", ["AUROC vs L2 LR and", "XGBoost learning", "curves (100-10,000 rows)"]),
         ("Diagnostics", ["stacking with XGBoost", "score drivers (Spearman)", "Yes/No probability mass"]),
     ], foot="Four open-weight models, greedy decoding, every response cached by prompt hash.")
-    return [("shapes", g, "Subsystem A protocol")]
+    return [("shapes", g, "Experiment A protocol")]
 
 
 def design_p4():
-    """Methodology diagram for Paper 4 (variable scoring, rankings, top-k evaluation)."""
+    """Methodology diagram for Experiment B of Paper 2 (variable scoring, rankings, top-k evaluation)."""
     g = _flow([
         ("48 predictors", ["label and unit only", "no patient records"]),
         ("LLM scoring", ["importance 0-10", "with a short reason", "one prompt per variable"]),
@@ -139,11 +139,11 @@ def design_p4():
         ("Top-k models", ["k = 2 to 20", "L2 LR and XGBoost", "trained on training split"]),
         ("Comparison", ["test AUROC by k", "rank of biased and", "reverse-causation variables"]),
     ])
-    return [("shapes", g, "Subsystem B protocol")]
+    return [("shapes", g, "Experiment B protocol")]
 
 
 def design_p5():
-    """Methodology diagram for Paper 5 (associations, critique, categories, agreement)."""
+    """Methodology diagram for Experiment C of Paper 2 (associations, critique, categories, agreement)."""
     g = _flow([
         ("21 associations", ["age-adjusted OR", "with 95% CI", "from NHANES"]),
         ("LLM critique", ["one prompt each", "JSON category", "and reason"]),
@@ -151,11 +151,11 @@ def design_p5():
         ("Reference", ["analyst labels", "(provisional)"]),
         ("Agreement", ["Cohen's kappa", "raw agreement", "cholesterol check"]),
     ])
-    return [("shapes", g, "Subsystem C protocol")]
+    return [("shapes", g, "Experiment C protocol")]
 
 
 def design_p6():
-    """Methodology diagram for Paper 6 (participants, SHAP, explanations, claim scoring)."""
+    """Methodology diagram for Experiment D of Paper 2 (participants, SHAP, explanations, claim scoring)."""
     g = _flow([
         ("40 participants", ["stratified test", "sample"]),
         ("XGBoost + SHAP", ["leakage-free model", "exact TreeSHAP", "per variable"]),
@@ -163,7 +163,7 @@ def design_p6():
         ("Claim extraction", ["fixed extractor", "(variable, direction)", "tuples"]),
         ("Scoring vs SHAP", ["top-5 precision, top-3", "recall, direction,", "unsupported claims"]),
     ], foot="A deterministic template explanation is scored the same way as a reference.")
-    return [("shapes", g, "Subsystem D protocol")]
+    return [("shapes", g, "Experiment D protocol")]
 
 
 # ============================================================================ Paper 1 results

@@ -1,16 +1,14 @@
 #!/usr/bin/env python3
-"""Generate all 6 publication-ready Word (.docx) manuscripts for the CHD v7 project.
+"""Generate the two Word (.docx) manuscripts of the CHD v7 project.
 
 Reads verified CSV tables and PNG figures directly from:
     CHD/Outputs-Tables-Figures-Models/outputs_v7/
 
-Produces six standalone .docx manuscripts in CHD/Manuscripts/v7/:
-    1. Paper1_CHD_LeakageFree_v7.docx
-    2. Paper2_LLM_Evaluation_v7.docx
-    3. Paper3_SubsystemA_LLM_Prediction_v7.docx
-    4. Paper4_SubsystemB_Variable_Selection_v7.docx
-    5. Paper5_SubsystemC_Causal_Critique_v7.docx
-    6. Paper6_SubsystemD_Explanation_Faithfulness_v7.docx
+Produces two .docx manuscripts in CHD/Manuscripts/v7/:
+    1. Paper1_CHD_LeakageFree_v7.docx   leakage audit and classical benchmark
+    2. Paper2_LLM_Evaluation_v7.docx    the four language-model experiments (prediction, variable selection,
+                                        causal critique, explanation faithfulness), merged from the former
+                                        Papers 2 to 6 on 2026-12-20
 
 Key v7 design guarantees:
     - Zero references to Qwen or any Chinese LLM.
@@ -581,7 +579,8 @@ def overview_p2(model_names, df_pred, df_topk, df_critic, df_faith, df_uni, eff,
         "brief": (
             f"We test four small open-weight language models on four tabular CHD tasks, each against a classical "
             f"reference. As predictors they come close to logistic regression trained on 100 rows (best AUROC "
-            f"{best['AUROC']:.3f}), and few-shot prompting can erase their signal. They do better where the task "
+            f"{best['AUROC']:.3f}) but fall short of age alone ({age_vs_llm()['age']:.3f}), and few-shot prompting "
+            f"can erase their signal. They do better where the task "
             f"rests on prior knowledge or on information they are given: ranking variables without data (top-10 "
             f"AUROC {_rng(llm10.values, '{:.3f}')} against {las10:.3f} for LASSO) and explaining a model from its "
             f"SHAP values. With up to 250 labelled rows, however, age alone does better than their rankings. They are "
@@ -598,7 +597,8 @@ def overview_p2(model_names, df_pred, df_topk, df_critic, df_faith, df_uni, eff,
             f"Prediction: the best configuration ({best['Model']}, "
             f"{'next-token P(Yes)' if best['Mode'] == 'yes_no' else 'stated probability'}, {int(best['Shots'])} shots) reaches "
             f"AUROC {best['AUROC']:.3f}, close to logistic regression trained on 100 labelled rows ({lr100:.3f}); "
-            f"the top model on the shared set is {uni.index[0]} ({uni['AUROC'].iloc[0]:.3f}).",
+            f"the top model on the shared set is {uni.index[0]} ({uni['AUROC'].iloc[0]:.3f}), and no language-model "
+            f"configuration beats logistic regression on age alone ({age_vs_llm()['age']:.3f}).",
             f"Few-shot prompting erased the signal of {inv['Model'].mode().iat[0]}: P(Yes) AUROC "
             f"{rs['auc'].min():.3f} to {rs['auc'].max():.3f} with a different example set per participant, and as "
             f"low as {inv['AUROC'].min():.3f} with one fixed set.",
@@ -618,57 +618,11 @@ def overview_p2(model_names, df_pred, df_topk, df_critic, df_faith, df_uni, eff,
             f"{_rng(g['Unsupported claims'])} against {_rng(u['Unsupported claims'])}.",
         ],
         "interpretation": (
-            "Small open-weight models are weak tabular predictors but useful where the task rests on prior "
+            "Small open-weight models are weak tabular predictors, below age alone, but useful where the task rests on prior "
             "knowledge or on information handed to them: ranking variables without data and explaining a model "
             "whose attributions they are given. The ranking benefit comes from prior knowledge that an analyst's list "
             "supplies equally well, and with very few labelled rows age alone does better. They are not reliable judges of causal structure, and few-shot "
             "prompting can erase what predictive signal they have, so each configuration must be checked before use."),
-    }
-
-
-def overview_p3(model_names, df_pred, df_stack, df_eff, df_drv) -> dict:
-    """Text of Paper 3's front section (LLM prediction), from the result tables and diagnostics."""
-    f = inversion_facts(df_pred, df_drv)
-    rs = rs_facts(TAB.parent / "diagnostics", f["model"])
-    wide = df_pred.pivot_table(index=["Model", "Shots"], columns="Mode", values="AUROC")
-    n_yes, n_cfg = int((wide["yes_no"] > wide["verbalized"]).sum()), len(wide)
-    zero = df_pred[df_pred["Shots"] == 0].sort_values("AUROC", ascending=False).iloc[0]
-    lr = df_eff.xs("Logistic regression (L2)", level=0)[("AUROC (eval set)", "mean")]
-    stack = _ix(df_stack)["AUROC"]
-    av = age_vs_llm()
-    return {
-        "brief": (
-            f"We ask how well small language models predict CHD from tabular records when read in two ways and "
-            f"given 0 to 32 examples. The best zero-shot model ({zero['Model']}, AUROC {zero['AUROC']:.3f}) is "
-            f"worth about 100 labelled rows of logistic regression and falls short of a logistic regression on age "
-            f"alone (AUROC {av['age']:.3f}). Next-token P(Yes) beats stated probabilities "
-            f"in {n_yes} of {n_cfg} settings, and stacking with XGBoost adds nothing. Few-shot examples never "
-            f"helped and dropped {f['model']} to chance (AUROC {_rng(rs['auc'].values, '{:.3f}')}), or below "
-            f"chance with one fixed example set."),
-        "proposed": (
-            f"We propose a controlled test of small open-weight language models ({', '.join(model_names)}) as "
-            "tabular CHD predictors: the same 400 participants, zero to 32 in-context examples, two ways of "
-            "reading a risk score from the model, and a classical learning curve as the yardstick."),
-        "contributions": [
-            f"{len(df_pred)} model, scoring and shot configurations scored with AUROC, bootstrap intervals and Brier score.",
-            f"Next-token P(Yes) ranks participants better than stated probabilities in {n_yes} of {n_cfg} "
-            "model and shot combinations.",
-            f"The best zero-shot result ({zero['Model']}, AUROC {zero['AUROC']:.3f}) matches logistic regression "
-            f"trained on 100 labelled rows ({lr.loc[100]:.3f}), well below the full-data model ({lr.iloc[-1]:.3f}).",
-            f"No language-model configuration beats a logistic regression on age alone on the same participants "
-            f"(AUROC {av['age']:.3f}, 95% CI {av['ci']}).",
-            f"Stacking the best language model with XGBoost does not add discrimination "
-            f"({stack.iloc[2]:.3f} against {stack.iloc[0]:.3f} for XGBoost alone).",
-            f"Few-shot examples erase {f['model']}'s P(Yes) signal (AUROC {f['auc'][0]:.3f} at 0 shots; "
-            f"{_rng(rs['auc'].values, '{:.3f}')} with per-participant example sets). With the one fixed example set "
-            f"it falls further, to {f['auc'][max(f['shots'])]:.3f}; score-driver and probability-mass checks rule "
-            "out a scoring artifact.",
-        ],
-        "interpretation": (
-            "Reading the next-token probability is the better interface, but even then a small language model "
-            "adds about as much as a hundred labelled records and ranks participants less well than age alone. Adding examples to the prompt did not help any model "
-            "and erased one model's signal, more so with an unlucky example set, so few-shot prompting is not a safe "
-            "default for clinical tabular prediction."),
     }
 
 
@@ -677,7 +631,7 @@ def age_vs_llm() -> dict:
     u = pd.read_csv(TAB / "16a_unified_leaderboard.csv").set_index("Model")
     llm = u[u["Family"] == "Open-weight LLM"]
     age = u.loc["Age only (logistic)"]
-    assert (llm["AUROC"] < age["AUROC"]).all(), "an LLM now beats age alone: rewrite the Paper 3 age sentences"
+    assert (llm["AUROC"] < age["AUROC"]).all(), "an LLM now beats age alone: rewrite the Paper 2 age sentences"
     return {"age": age["AUROC"], "ci": age["AUROC 95% CI"].replace("-", " to "), "best": llm["AUROC"].max()}
 
 
@@ -755,55 +709,6 @@ def small_sample_text(ss) -> str:
             f"passed it only from 1,000 rows.")
 
 
-def overview_p4(model_names, df_topk, df_biased, ss) -> dict:
-    """Text of Paper 4's front section (variable selection), including the small-sample experiment."""
-    m10, dl = ss["means10"], ss["diff"][(10, "LASSO")]
-    llm10 = m10["Language models (mean of 4)"]
-    t = df_topk.set_index(["Learner", "Ranking"])
-    out = []
-    for learner in dict.fromkeys(df_topk["Learner"]):
-        llm = t.loc[learner]["10"][[r.startswith("LLM-Select") for r in t.loc[learner].index]]
-        out.append(f"{learner}, top 10: language models {_rng(llm.values, '{:.3f}')}, LASSO "
-                   f"{t.loc[(learner, 'LASSO'), '10']:.3f}, clinical prior {t.loc[(learner, 'Clinical prior (analyst)'), '10']:.3f}, "
-                   f"random {t.loc[(learner, 'Random (mean of 5)'), '10']:.3f}")
-    b = _ix(df_biased)
-    chol = b.loc["Total-Cholesterol"] if "Total-Cholesterol" in b.index else None
-    llm_cols = [c for c in b.columns if c.startswith("LLM-Select")]
-    first = dict.fromkeys(df_topk["Learner"]).__iter__().__next__()
-    llm_first = t.loc[first]["10"][[r.startswith("LLM-Select") for r in t.loc[first].index]]
-    return {
-        "brief": (
-            f"We ask whether small language models can choose predictors for CHD from variable names and units "
-            f"alone, before any data are seen. With the top 10 variables, {first[0].lower() + first[1:]} reaches AUROC "
-            f"{_rng(llm_first.values, '{:.3f}')} on the language-model rankings against "
-            f"{t.loc[(first, 'LASSO'), '10']:.3f} for LASSO and {t.loc[(first, 'Random (mean of 5)'), '10']:.3f} "
-            f"for random choice. With only 50 to 250 training rows the language-model rankings beat a LASSO ranking "
-            f"fitted on the same rows (by {_rng(dl.loc[50:250, 'mean'], '{:.3f}')}), but an analyst's prior does as "
-            f"well and age alone does better (AUROC {m10['Age only'].iloc[0]:.3f})."),
-        "proposed": (
-            f"We propose using small open-weight language models ({', '.join(model_names)}) to rank 48 NHANES "
-            "predictors for CHD from each variable's name and unit alone, and test those rankings by training "
-            "classical models on the top-ranked variables."),
-        "contributions": [
-            "Zero-data variable rankings from four language models, compared with LASSO, gradient-boosting "
-            "importance, mutual information, univariate AUROC, an analyst's clinical prior and random orderings.",
-            *[o + "." for o in out],
-            f"A small-sample comparison ({ss['draws']} draws at each of {len(ss['sizes'])} training sizes): at 100 rows, "
-            f"top-10 AUROC is {llm10.loc[100]:.3f} for the language models, {m10.loc[100, 'LASSO']:.3f} for LASSO, "
-            f"{m10.loc[100, 'Clinical prior']:.3f} for the clinical prior and {m10.loc[100, 'Age only']:.3f} for age alone.",
-            (f"Ranks given to total cholesterol, a reverse-causation variable: language models "
-             f"{_rng(chol[llm_cols].values, '{:.0f}')}, LASSO {chol['LASSO']:.0f}." if chol is not None else
-             "Ranks of known biased variables across all methods."),
-        ],
-        "interpretation": (
-            "Rankings built from medical knowledge alone recover most of the signal that data-driven selection "
-            "finds, far above random orderings. With few labelled rows they are more reliable than LASSO selection, "
-            "but the advantage comes from prior knowledge in general, since an analyst's list does as well, and up to "
-            "250 rows no ranking beat age alone on average. They inherit textbook priors, so variables whose observed association reflects treatment "
-            "rather than cause still need a data-aware check."),
-    }
-
-
 def critic_facts(diag_dir: Path) -> dict:
     """Structured-prompt experiment for the causal critique (diag_critic_structured.py)."""
     sm = pd.read_csv(diag_dir / "critic_structured_summary.csv")
@@ -841,88 +746,6 @@ def critic_text(cs) -> str:
             f"{n_ord} orders for {other}. Each model gave the same label in all orders for only {cs['stable'].min()} to "
             f"{cs['stable'].max()} of {cs['n']} associations. The prompt was written with knowledge of the reference "
             f"labels, which come from one analyst.")
-
-
-def overview_p5(model_names, df_critic_agg, df_critic_full, cs) -> dict:
-    """Text of Paper 5's front section (causal critique), including the structured-prompt experiment."""
-    c = _ix(df_critic_agg)
-    kappa = c["Cohen's kappa"].values
-    full = df_critic_full
-    n = len(full)
-    rc = full[full["Reference"] == "reverse_causation"]
-    hits = {m: int((rc[m] == "reverse_causation").sum()) for m in c.index}
-    used = full[list(c.index)].stack().value_counts(normalize=True)
-    ref_share = (full["Reference"] == used.index[0]).mean()
-    top_label = used.index[0].replace("_", " ")
-    return {
-        "brief": (
-            f"We ask whether small language models can tell a causal risk factor from reverse causation, "
-            f"confounding or detection bias, using {n} age-adjusted NHANES associations labelled by an analyst. "
-            f"Agreement is poor to fair (Cohen's kappa {_rng(kappa)}): the models label {used.iloc[0]:.0%} of "
-            f"associations '{top_label}' and rarely recognize treatment-driven inverse associations. A "
-            f"structured prompt raised kappa to {_rng(cs['main'])}, meeting the preset criterion for {len(cs['improved'])} of "
-            f"{len(cs['models'])} models but in every category order for only one. Answers changed with the order of the categories, so the models cannot "
-            f"yet audit observational findings on their own."),
-        "proposed": (
-            f"We propose a benchmark of {n} observed, age-adjusted NHANES associations with CHD, each labelled by "
-            "an analyst as risk factor, reverse causation, confounded marker, detection bias or no meaningful "
-            f"association, and use it to test whether small open-weight language models ({', '.join(model_names)}) "
-            "can tell these apart."),
-        "contributions": [
-            f"A {n}-item causal-critique set built from the study's own age-adjusted odds ratios.",
-            f"Agreement with the reference: Cohen's kappa {_rng(kappa)}, raw agreement "
-            f"{_rng(c['Agreement'].values)}.",
-            f"Reverse-causation items correctly flagged ({len(rc)} in total): "
-            + ", ".join(f"{m} {k}" for m, k in hits.items()) + ".",
-            "Cholesterol, the clearest treatment-driven inverse association, was labelled reverse causation by "
-            + (", ".join(m for m in c.index if c.loc[m, "Cholesterol labelled reverse causation"]) or "no model")
-            + " under the original prompt.",
-            f"A prompt experiment fixed in advance (category definitions, worked examples from other diseases, reasoning "
-            f"before the label): kappa {_rng(cs['main'])}, with the change excluding zero for "
-            f"{' and '.join(cs['improved'])}.",
-            f"An order check: across {len(cs['orders'])} orderings of the same categories, each model gave the same label "
-            f"every time for only {cs['stable'].min()} to {cs['stable'].max()} of {cs['n']} associations.",
-        ],
-        "interpretation": (
-            f"With the original prompt, agreement ranges from below chance to fair (kappa up to {kappa.max():.2f}). The models labelled "
-            f"{used.iloc[0]:.0%} of all associations '{top_label}', against {ref_share:.0%} in the reference, and "
-            "rarely identified the treatment-driven inverse associations. Part of this failure came from the prompt, since "
-            "definitions, examples and a reasoning step helped some models. The answers still depended on the order in "
-            "which categories were listed, and agreement stayed modest, so the models cannot yet audit observational "
-            "associations on their own."),
-    }
-
-
-def overview_p6(model_names, df_faith) -> dict:
-    """Text of Paper 6's front section (explanation faithfulness)."""
-    f = df_faith
-    g, u = f[f["Condition"] == "grounded"], f[f["Condition"] == "ungrounded"]
-    return {
-        "brief": (
-            f"We ask whether explanations written by small language models match what a CHD risk model actually "
-            f"does, scoring each claim against TreeSHAP. Given the attributions, the models report them mostly "
-            f"correctly (top-5 precision {_rng(g['Claim precision (top 5)'])}); without them, precision falls to "
-            f"{_rng(u['Claim precision (top 5)'])}. Grounding fixes precision but not coverage, since many of the "
-            f"model's main drivers are still missed (top-3 recall {_rng(g['Top-3 recall'])})."),
-        "proposed": (
-            f"We propose an automated test of whether explanations written by small open-weight language models "
-            f"({', '.join(model_names)}) reflect what a CHD risk model actually does, scoring each claim against "
-            "TreeSHAP attributions with and without giving the model those attributions."),
-        "contributions": [
-            "A claim-level scoring pipeline: fixed claim extractor, (variable, direction) tuples, and five "
-            "faithfulness measures against exact TreeSHAP attributions, with a template reference.",
-            f"Grounded explanations: top-5 claim precision {_rng(g['Claim precision (top 5)'])}, direction accuracy "
-            f"{_rng(g['Direction accuracy'])}, unsupported claims {_rng(g['Unsupported claims'])}.",
-            f"Ungrounded explanations: top-5 claim precision {_rng(u['Claim precision (top 5)'])}, direction "
-            f"accuracy {_rng(u['Direction accuracy'])}, unsupported claims {_rng(u['Unsupported claims'])}.",
-            f"Top-3 recall stays limited even when grounded ({_rng(g['Top-3 recall'])}).",
-        ],
-        "interpretation": (
-            f"Given the attributions, the models mostly report them correctly; without them, fewer than half of "
-            f"their leading claims match what the model does (top-5 precision at most "
-            f"{u['Claim precision (top 5)'].max():.2f}). Grounding fixes precision but not coverage, so the "
-            "explanations still miss many of the model's main drivers."),
-    }
 
 
 def build_paper1(df_bench, df_proto, df_imb, df_sub, df_temp, summary, df_assoc, df_port, df_ref) -> Path:
@@ -1121,307 +944,261 @@ def inversion_table(df_drv: pd.DataFrame) -> pd.DataFrame:
     return t.rename(columns={"n": "N scored"})
 
 
-def build_paper2(model_names: list[str], df_pred, df_topk, df_critic, df_faith, df_uni, df_drv, df_eff, ss, cs) -> Path:
-    """Build Paper 2: Unified 4-Subsystem Open-Weight LLM Evaluation (Zero Qwen)."""
+def _next_table(doc: Document, ahead: int = 1) -> int:
+    """Number the table added `ahead` tables from now will get (for references written before the table)."""
+    return doc._chd.n_tab + ahead
+
+
+def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_topk, df_rank_all, df_biased,
+                 df_critic_agg, df_critic_full, df_ref, df_faith, df_uni, ss, cs) -> Path:
+    """Build Paper 2: the full evaluation of small open-weight LLMs on four tabular CHD tasks.
+
+    Methods describe all four experiments, Results report each in full (prediction with the few-shot diagnostics,
+    variable selection with the small-sample experiment, causal critique with the structured prompt, explanation
+    faithfulness), and one Discussion and Limitations section closes the paper.
+    """
+    diag = TAB.parent / "diagnostics"
     models_str = ", ".join(model_names)
     f = inversion_facts(df_pred, df_drv)
     k0, kmax = 0, max(f["shots"])
-    rs = rs_facts(TAB.parent / "diagnostics", f["model"])
-    fixed_rng = _rng([f["auc"][k] for k in f["shots"]], "{:.3f}")
-    rs_rng = _rng(rs["auc"].values, "{:.3f}")
+    mf = mass_facts(diag, f["model"])
+    rs = rs_facts(diag, f["model"])
+    av = age_vs_llm()
+    stack = _ix(df_stack)["AUROC"]
+    wide = df_pred.pivot_table(index=["Model", "Shots"], columns="Mode", values="AUROC")
+    n_yes_better, n_cfg = int((wide["yes_no"] > wide["verbalized"]).sum()), len(wide)
+    lr_curve = df_eff.xs("Logistic regression (L2)", level=0)[("AUROC (eval set)", "mean")]
+    m10, full = ss["means10"], ss["full48"]
+    dl, du, da, hy = (ss["diff"][(10, "LASSO")], ss["diff"][(10, "Univariate AUROC")], ss["diff"][(10, "Age only")],
+                      ss["hybrid"])
+    dc = ss["diff"][(10, "Clinical prior")]
+    sm, sc = cs["summary"], cs["main"]
+    MG, GM, PH, LL = "MedGemma-4B-IT", "Gemma-3-4B-IT", "Phi-4-mini-instruct", "Llama-3.2-3B-Instruct"
+    n_ord = len(cs["orders"])
+    # The wording below depends on these findings; stop the build if a rerun changes any of them.
+    assert (dl.loc[50:1000, "mean"] > 0).all() and dl.loc[2500, "mean"] < 0
+    assert (dc["mean"].abs() < 0.01).all() and (hy.loc[50:500, "mean"] > 0).all()
+    ranked = [c for c in m10.columns if c != "Age only"]
+    assert all((t.groupby(level="n_train").mean().loc[50:250, ranked].max(axis=1)
+                < t.groupby(level="n_train").mean().loc[50:250, "Age only"]).all() for t in ss["by_k"].values())
+    assert cs["improved"] == [MG, GM] and len(cs["better"][MG]) == n_ord and len(cs["better"][GM]) == 2
+    assert not cs["better"][PH] and not cs["better"][LL] and sc.max() < 0.41 and cs["chol"][GM] == 1
+    assert sc[GM] == cs["range"][GM][1]
+    g_faith = df_faith[df_faith["Condition"] == "grounded"]
+    u_faith = df_faith[df_faith["Condition"] == "ungrounded"]
+
     doc = init_doc(
         "Do Small Open-Weight Language Models Know When Not to Trust the Data? "
         "A Baseline-Anchored Evaluation of Prediction, Variable Selection, Causal Critique, and Explanation Faithfulness in CHD",
-        "Paper 2: Unified Four-Subsystem LLM Evaluation Framework (v7, Non-Chinese Open-Weight Panel)"
+        "Paper 2: Small Open-Weight Language Models on Four Tabular CHD Tasks (v7)"
     )
     add_abstract(
         doc,
-        f"Small open-weight large language models (LLMs) are increasingly proposed as tabular clinical predictors, "
-        f"variable selectors, causal reasoners, and explainers, yet they are rarely anchored against leakage-free "
-        f"classical baselines under identical splits. We evaluate {len(model_names)} non-Chinese open-weight small "
-        f"LLMs ({models_str}) locally under deterministic bf16 decoding on NHANES coronary heart disease (CHD) "
-        f"detection (n = 37,079; 48 predictors) across four structured subsystems: (A) tabular prediction with 0–32 "
-        f"shots using verbalized probabilities and next-token P(Yes); (B) knowledge-driven variable selection from "
-        f"variable names and units alone; (C) causal critique of 21 observed age-adjusted associations containing "
-        f"reverse-causation traps; and (D) explanation faithfulness scored against TreeSHAP attributions using a "
-        f"fixed non-Chinese claim extractor (Phi-4-mini-instruct). Across all subsystems, small LLMs trail "
-        f"full-data classical models on raw prediction and struggle to recognize reverse causation in causal "
-        f"critique. In-context examples did not improve prediction for any model, and for {f['model']} they "
-        f"removed the zero-shot signal: next-token P(Yes) AUROC fell from {f['auc'][k0]:.3f} at 0 shots to "
-        f"between {rs_rng.replace(' to ', ' and ')}, around chance, when each participant received their own "
-        f"examples, and to between {fixed_rng.replace(' to ', ' and ')}, below chance, with one fixed example set. "
-        f"The models do"
-        f" provide competitive zero-data variable rankings, although an analyst's prior does as well and age alone "
-        f"does better with 250 or fewer labelled rows, and high-precision explanations when "
-        f"explicitly grounded in SHAP attributions. Federated learning and hardware deployment are planned as "
-        f"future phases following this evaluation.",
-        "Open-Weight LLMs, Coronary Heart Disease, Tabular Prediction, Variable Selection, Causal Critique, SHAP Faithfulness"
+        f"Small open-weight language models are proposed as tabular clinical predictors, variable selectors, causal "
+        f"reviewers and explainers, but are rarely compared with leakage-free classical baselines on the same "
+        f"participants. We evaluated {len(model_names)} models ({models_str}) with deterministic local decoding on "
+        f"NHANES coronary heart disease (CHD) data (37,079 adults, 48 predictors) in four experiments, each with a "
+        f"classical reference: (A) prediction with 0 to 32 in-context examples, scored by stated probability and by "
+        f"next-token P(Yes); (B) ranking of the 48 variables from names and units alone; (C) classification of 21 "
+        f"age-adjusted associations as risk factor, reverse causation, confounding, detection bias or null; and (D) "
+        f"faithfulness of written explanations to TreeSHAP attributions. The best prediction (AUROC "
+        f"{df_pred['AUROC'].max():.3f}) matched logistic regression trained on "
+        f"100 rows and fell short of age alone ({av['age']:.3f}). In-context examples never helped, and for "
+        f"{f['model']} they removed the zero-shot signal (AUROC {f['auc'][k0]:.3f} at 0 shots, "
+        f"{_rng(rs['auc'].values, '{:.3f}')} with per-participant examples). Rankings from names alone came close to "
+        f"LASSO and beat a LASSO ranking fitted on 50 to 250 rows, but an analyst's prior did as well and age alone "
+        f"did better at those sizes. Agreement on causal labels was poor (kappa {_rng(_ix(df_critic_agg)[KAPPA_COL])}; "
+        f"{_rng(sc)} with a structured prompt) and changed with the order of the categories. Explanations were "
+        f"mostly correct only when the SHAP values were supplied (top-5 claim precision "
+        f"{_rng(g_faith['Claim precision (top 5)'])} against {_rng(u_faith['Claim precision (top 5)'])}). Small "
+        f"open-weight models did not replace simple baselines in any of the four tasks.",
+        "Open-Weight Language Models, Coronary Heart Disease, Tabular Prediction, Variable Selection, Causal "
+        "Critique, Explanation Faithfulness, NHANES"
     )
 
-    add_heading(doc, "1. Introduction and Four-Subsystem Architecture", level=1)
+    # ---------------------------------------------------------------- 1. Introduction
+    add_heading(doc, "1. Introduction", level=1)
     doc.add_paragraph(
-        "Evaluating LLMs in clinical tabular settings requires anchoring every capability against a leakage-free "
-        "classical baseline. Figure 1 illustrates our four-subsystem evaluation architecture: Subsystem A "
-        "(Prediction), Subsystem B (Variable Selection), Subsystem C (Causal Critique), and Subsystem D "
-        "(Explanation Faithfulness). Each subsystem is also analyzed in depth in its own dedicated companion "
-        "manuscript (Papers 3–6), while this paper synthesizes cross-subsystem trade-offs across our non-Chinese "
-        f"open-weight model panel ({models_str})."
-    )
-    add_native_figure(doc, lambda: F.design_p2(model_names, df_eff, df_topk), "Baseline-anchored four-subsystem evaluation architecture across non-Chinese open-weight small LLMs (v7).")
+        "Language models are increasingly suggested for four jobs in tabular clinical research: predicting an "
+        "outcome from a record, choosing which variables to measure, judging whether an observed association is "
+        "causal, and explaining what a risk model does. Each claim is usually tested in isolation and seldom "
+        "against the simple methods it would replace. We test all four on one leakage-free dataset, with the same "
+        f"participants and the same four small open-weight models ({models_str}), and give every language-model "
+        "result a classical counterpart: learning curves for prediction, data-driven and clinical rankings for "
+        "variable selection, an analyst's labels for causal critique, and TreeSHAP attributions for explanations "
+        "(Figure 1). The leakage-free benchmark itself is reported in Paper 1.")
+    add_native_figure(doc, lambda: F.design_p2(model_names, df_eff, df_topk),
+                      "The four experiments and their classical references.")
 
-    add_heading(doc, "2. Unified Comparison and Subsystem A–D Synthesis", level=1)
+    # ---------------------------------------------------------------- 2. Methods
+    add_heading(doc, "2. Methods", level=1)
+    add_heading(doc, "2.1 Data, split and models", level=2)
+    doc.add_paragraph(
+        "The cohort, cleaning and 80/20 stratified split are those of Paper 1. All language-model experiments use one "
+        "evaluation set of 400 test participants (100 with CHD, 300 without), so every model and every classical "
+        "reference is scored on the same people. The models ran locally with greedy decoding, and every response was "
+        "cached, so reruns reproduce the same answers.")
+    add_heading(doc, "2.2 Experiment A: prediction", level=2)
+    doc.add_paragraph(
+        "Each participant's 48 predictors are written as a short clinical record with units. For each model we used "
+        "k = 0, 8, 16 or 32 balanced in-context examples from the training split and read two scores: the "
+        "probability the model writes, and the next-token ratio P(Yes) = p('Yes') / (p('Yes') + p('No')). The "
+        "reference is the learning curve of L2 logistic regression and XGBoost trained on 100 to 10,000 rows (mean "
+        "of five subsamples), plus logistic regression on age alone. A stacking test asks whether the best "
+        "language-model score adds to full-data XGBoost.")
+    add_native_figure(doc, F.design_p3, "Experiment A: evaluation set, prompts, scoring, classical anchoring and diagnostics.")
+    add_heading(doc, "2.3 Experiment B: variable selection", level=2)
+    doc.add_paragraph(
+        "Each model scored the importance of every predictor for CHD from its label and unit alone, one prompt per "
+        "variable, without seeing any records. Logistic regression and XGBoost were trained on the top k variables "
+        "(k = 2 to 20) of each ranking and compared with LASSO, gradient boosting importance, univariate AUROC, mutual "
+        "information, an analyst's clinical prior and random orderings.")
+    doc.add_paragraph(
+        f"Because a ranking that needs no data should matter most when data are scarce, we also drew {ss['draws']} "
+        f"stratified samples at each of {len(ss['sizes'])} training sizes "
+        f"({', '.join(f'{n:,}' for n in ss['sizes'])} rows), each with at least five cases. LASSO and univariate "
+        "rankings were refitted on each sample (ties among zero LASSO coefficients broken at random), while the "
+        "language-model and clinical rankings stayed fixed. Logistic regression was trained on the top 4, 6 or 10 "
+        "variables of each ranking and scored on the full test split. Three models on all 48 variables were added, "
+        "including a LASSO whose penalty on each variable is lowered according to the mean language-model rank. "
+        "Sizes, rankings and measures were fixed before the run; the age-only model was added afterwards, because "
+        "every ranking places age first or second, and is a post hoc comparison.")
+    add_native_figure(doc, F.design_p4, "Experiment B: scoring predictors from names and units, rankings and top-k evaluation.")
+    add_heading(doc, "2.4 Experiment C: causal critique", level=2)
+    doc.add_paragraph(
+        "Each model saw 21 age-adjusted associations with CHD (odds ratio and 95% CI) from the study data and chose "
+        "one of five categories: risk factor, reverse causation, confounded marker, detection bias or no meaningful "
+        "association. An analyst labelled each association beforehand; the key test is whether models recognise the "
+        "inverse associations of cholesterol, pulse and blood pressure as the result of treatment after diagnosis. "
+        "Agreement is measured with Cohen's kappa.")
+    doc.add_paragraph(
+        "Because a poor score could reflect a terse prompt, we ran two alternatives on the same items and models: "
+        "fuller category definitions only, and a structured prompt with the same definitions, one worked example per "
+        "category from other diseases (gout, glaucoma, lung cancer, migraine) and up to five sentences of reasoning "
+        f"before the label. The structured prompt was also run with the categories listed in {n_ord - 1} rotated "
+        "orders. The prompts and the criterion for improvement (a 95% paired bootstrap interval for the change in "
+        "kappa that excludes zero) were fixed before the run, and no prompt was revised afterwards.")
+    add_native_figure(doc, F.design_p5, "Experiment C: observed associations, critique prompt, categories, reference labels and agreement.")
+    add_heading(doc, "2.5 Experiment D: explanation faithfulness", level=2)
+    doc.add_paragraph(
+        "For 40 stratified test participants we computed exact variable-level TreeSHAP attributions of the "
+        "leakage-free XGBoost model. Each model wrote a short explanation of each participant's predicted risk twice: "
+        "with the top SHAP attributions supplied (grounded) and with only the record and the risk (ungrounded). "
+        "Phi-4-mini-instruct extracted every claim as a (variable, direction) pair, which was scored against TreeSHAP "
+        "for top-5 precision, top-3 recall, direction accuracy and the share of unsupported claims, alongside a "
+        "template explanation as reference.")
+    add_native_figure(doc, F.design_p6, "Experiment D: participants, SHAP attributions, explanation conditions, claim extraction and scoring.")
+    add_heading(doc, "2.6 Statistical comparison", level=2)
+    doc.add_paragraph(
+        "AUROC intervals use stratified bootstrap resampling. In the unified comparison every model is compared with "
+        "L2 logistic regression trained on the full training split, using a paired bootstrap of the AUROC difference "
+        "(1,000 draws). Because the evaluation set is enriched for cases, Brier scores are recalibrated before "
+        "comparison and AUPRC does not carry over to the natural prevalence of about 4%.")
+
+    # ---------------------------------------------------------------- 3. Results
+    add_heading(doc, "3. Results", level=1)
+    add_heading(doc, "3.1 All models on the same participants", level=2)
     low = df_uni[df_uni["Parse rate"] < 0.95]
     assert len(low) == 1
-    lr100 = df_eff.xs("Logistic regression (L2)", level=0)[("AUROC (eval set)", "mean")].loc[100]
     add_df_table(doc, leaderboard_table(df_uni),
                  "Unified leaderboard: classical models, ensembles and open-weight LLMs on the shared set of 400 participants "
                  "(100 cases). P(Yes): next-token probability; stated: probability written by the model. Differences and "
                  "p-values use a paired bootstrap (1,000 draws) against L2 logistic regression trained on the full training split; the "
-                 f"same model trained on 100 rows reaches AUROC {lr100:.3f}. The set is enriched for cases, so only the "
+                 f"same model trained on 100 rows reaches AUROC {lr_curve.loc[100]:.3f}. The set is enriched for cases, so only the "
                  "recalibrated Brier score is shown. Nearly all LLM answers could be parsed, except "
                  f"{leaderboard_table(low)['Model'].iat[0]} ({low['Parse rate'].iat[0]:.0%}); missing scores were set to "
                  "the median.")
     add_native_figure(doc, F.fig_unified, "Unified comparison on the shared 400-participant set: AUROC with 95% CI for every model (A; blue: classical, red: open-weight LLM, green: ensemble) and ROC of the best model in each family (B).")
+
+    add_heading(doc, "3.2 Experiment A: prediction", level=2)
+    t_pred = _next_table(doc)
     add_df_table(doc, prediction_table(df_pred),
-                 "Subsystem A Summary: Zero-Shot and Few-Shot Tabular Prediction (Stated Probability vs. Token P(Yes)). "
-                 + PRED_NOTE + " Values can therefore differ slightly from the leaderboard, which uses 1,000 draws and "
-                 "sets missing scores to the median.")
-    shots_txt = ", ".join(f"{f['auc'][k]:.3f} ({k} shots)" for k in f["shots"])
-    rs_txt = ", ".join(f"{rs['auc'][k]:.3f} ({k} shots)" for k in rs["auc"].index)
+                 "Prediction results for every model, scoring mode and shot count. " + PRED_NOTE + " Values can "
+                 "therefore differ slightly from the leaderboard, which uses 1,000 draws and sets missing scores to the median.")
     doc.add_paragraph(
-        f"Few-shot prompting erased the ranking signal of one model. With next-token P(Yes) scoring, {f['model']} "
-        f"reached AUROC {f['auc'][k0]:.3f} at 0 shots. In the main protocol, where every participant is shown the "
-        f"same seeded example set, it fell to {shots_txt}, below 0.5, and its score turned against age (Spearman "
-        f"{f['age'][k0]:+.2f} at 0 shots, {f['age'][kmax]:+.2f} at {kmax} shots). When each participant received "
-        f"their own example set it fell to {rs_txt}, "
-        + ("with every confidence interval including 0.5" if rs["all_ci_cover_half"] else "close to 0.5")
-        + f", and the age correlation weakened to about {rs['age'].mean():+.2f}. Few-shot examples therefore remove "
-        f"this model's signal, while the depth of the fall below chance depends on which examples it sees. The other "
-        f"three models changed by at most {rs['others_shift']:.3f} AUROC between the two designs and kept positive "
-        f"correlations with age (Paper 3, Tables 4 and 6). The scoring code and the probability placed on Yes or No "
-        f"were checked and do not explain the result (Paper 3, section 2.1)."
-    )
-    add_df_table(doc, df_topk, "Table 3. Subsystem B Summary: Top-k Test AUROC for LLM-Selected vs. Data-Driven and Clinical Rankings.")
-    doc.add_paragraph(small_sample_text(ss) + " Paper 4, section 2.1, gives the design, all training sizes and the "
-                      "ranges across samples.")
-    add_df_table(doc, df_critic, "Table 4. Subsystem C Summary: Causal Critique Agreement (Cohen's Kappa) on 21 Observed Associations.")
-    doc.add_paragraph(critic_text(cs) + " Paper 5, section 2.1, gives the prompts, all results and the limits.")
-    add_df_table(doc, df_faith, "Table 5. Subsystem D Summary: Explanation Faithfulness (Grounded vs. Ungrounded) Against TreeSHAP.")
-
-    add_heading(doc, "3. Discussion and Planned Future Phases", level=1)
-    doc.add_paragraph(
-        "Our unified evaluation demonstrates a clear division of labor: classical models remain essential for "
-        "calibrated tabular risk prediction, whereas small open-weight LLMs add practical value as zero-data "
-        "variable selectors when no expert list exists and as SHAP-grounded clinical explainers, provided they are not trusted uncritically "
-        "for causal auditing of reverse-causation traps, where their labels changed with the prompt and even with the order "
-        "of the categories. Adding labeled examples to a small model's prompt can "
-        "silently erase its risk ranking, and a single unlucky example set can push it below chance, so each "
-        "prompt configuration, including the choice of examples, needs its own validation against labeled data "
-        "before use. Multi-site federated learning and edge/hardware "
-        "implementation are reserved for planned subsequent phases."
-    )
-
-    add_limitations(doc, "3.1", SHARED_LIMITS + LLM_LIMITS + ["The causal-critique benchmark has 21 associations labelled by one analyst, so its agreement statistics are imprecise. Explanation claims were extracted by Phi-4-mini-instruct, which is also one of the models tested."])
-    return finish(doc, DOC_OUT / "Paper2_LLM_Evaluation_v7.docx",
-                  overview_p2(model_names, df_pred, df_topk, df_critic, df_faith, df_uni, df_eff, ss, cs))
-
-
-def build_subsystem_a(model_names: list[str], df_pred, df_stack, df_eff, df_drv, diag_dir: Path) -> Path:
-    """Build Paper 3: Subsystem A: Tabular Prediction."""
-    models_str = ", ".join(model_names)
-    f = inversion_facts(df_pred, df_drv)
-    k0, kmax = 0, max(f["shots"])
-    mf = mass_facts(diag_dir, f["model"])
-    rs = rs_facts(diag_dir, f["model"])
-    stack = _ix(df_stack)["AUROC"]
-    wide = df_pred.pivot_table(index=["Model", "Shots"], columns="Mode", values="AUROC")
-    n_yes_better, n_cfg = int((wide["yes_no"] > wide["verbalized"]).sum()), len(wide)
-    doc = init_doc(
-        "Few-Shot Tabular Risk Prediction with Small Open-Weight Language Models vs. Classical Learning Curves "
-        "in Coronary Heart Disease",
-        "Paper 3, Subsystem A: Tabular Prediction, Token Probabilities, and Stacking (v7)"
-    )
-    add_abstract(
-        doc,
-        f"We isolate and deeply evaluate Subsystem A of our clinical LLM benchmark: tabular CHD risk prediction "
-        f"using {len(model_names)} non-Chinese open-weight small LLMs ({models_str}) on a shared 400-participant "
-        f"case-enriched NHANES test set (100 CHD cases, 300 controls). We compare zero-shot and few-shot "
-        f"(k = 0, 8, 16, 32) prompting under two scoring interfaces, verbalized probability estimates and "
-        f"next-token P(Yes) logits, and map every LLM configuration onto the empirical sample-efficiency learning "
-        f"curve of L2 Logistic Regression. Next-token P(Yes) outperforms verbalized probabilities in {n_yes_better} "
-        f"of {n_cfg} model and shot combinations, and adding in-context examples never improves on the best "
-        f"zero-shot result. For {f['model']}, few-shot examples erase the P(Yes) signal: AUROC falls from "
-        f"{f['auc'][k0]:.3f} at 0 shots to between {_rng(rs['auc'].values, '{:.3f}').replace(' to ', ' and ')} when "
-        f"each participant receives their own examples, and to between "
-        f"{_rng([f['auc'][k] for k in f['shots']], '{:.3f}').replace(' to ', ' and ')} with one fixed example set, "
-        f"where its score turns against age. Stacking the best LLM predictor with XGBoost does not improve "
-        f"AUROC ({stack.iloc[2]:.3f} against {stack.iloc[0]:.3f}). Federated learning "
-        f"and hardware deployment are deferred to future work.",
-        "Tabular Prediction, Few-Shot Learning, Token Probabilities, Learning Curves, Stacking, Coronary Heart Disease"
-    )
-    add_heading(doc, "1. Introduction & Protocol", level=1)
-    doc.add_paragraph(
-        "Each test participant's 48 NHANES predictors are serialized into a structured clinical vignette with "
-        "explicit units. For each model, we evaluate k ∈ {0, 8, 16, 32} balanced in-context demonstrations "
-        "sampled from the training split and score both verbalized probabilities and normalized next-token "
-        "P(Yes) = p('Yes') / (p('Yes') + p('No')). Performance is anchored against L2 Logistic Regression "
-        "trained on subsamples of n ∈ {100, 250, 500, 1000, 2500, 5000, 10000} labeled participants."
-    )
-    add_native_figure(doc, F.design_p3, "Subsystem A protocol: evaluation set, prompts, scoring interfaces, classical anchoring and diagnostics.")
-    add_heading(doc, "2. Experimental Results", level=1)
-    add_df_table(doc, prediction_table(df_pred),
-                 "Subsystem A Complete Prediction Results Across Models, Scoring Modes, and Shot Counts. " + PRED_NOTE)
+        f"Next-token P(Yes) ranked participants better than stated probabilities in {n_yes_better} of {n_cfg} model "
+        f"and shot combinations, and adding examples never improved on the best zero-shot result. The best "
+        f"configuration matched logistic regression trained on 100 rows ({lr_curve.loc[100]:.3f}), far below the "
+        f"full-data model ({lr_curve.iloc[-1]:.3f}). Stacking the best language-model score with XGBoost did not "
+        f"improve AUROC ({stack.iloc[2]:.3f} against {stack.iloc[0]:.3f}). A logistic regression on age alone reached "
+        f"AUROC {av['age']:.3f} (95% CI {av['ci']}) on the same 400 participants, and every language-model "
+        f"configuration scored lower (best {av['best']:.3f}), so much of what the models capture may be the age gradient.")
     eff_flat = df_eff.copy()
-    eff_flat.columns = [f"{a.replace('AUROC ', 'AUROC ')} {b}" for a, b in eff_flat.columns]
+    eff_flat.columns = [f"{a} {b}" for a, b in eff_flat.columns]
     eff_flat = eff_flat.reset_index()
     eff_flat["n_train"] = eff_flat["n_train"].astype(str)
-    add_df_table(doc, eff_flat, "Table 2. Classical Learning Curve Reference (L2 Logistic Regression & XGBoost Sample Efficiency).",
-                 max_rows=len(eff_flat))
-    add_df_table(doc, df_stack, "Table 3. Ensemble Stacking Test: Does the Best LLM Add Signal Beyond Full-Data XGBoost?")
-    av = age_vs_llm()
-    doc.add_paragraph(
-        f"A simpler reference is age. A logistic regression on age alone, trained on the full training split, reached "
-        f"AUROC {av['age']:.3f} (95% CI {av['ci']}) on the same 400 participants. Every language-model configuration "
-        f"scored lower; the best reached {av['best']:.3f}. Much of what the models capture may therefore be the age "
-        "gradient.")
-    add_native_figure(doc, lambda: F.fig_sample_efficiency(df_eff, df_pred), "Classical sample-efficiency learning curves (mean of five subsamples) with every open-weight LLM configuration placed at its number of in-context examples (stars: P(Yes); squares: stated probability).")
-    add_heading(doc, f"2.1 Few-Shot Loss of the P(Yes) Signal in {f['model']}", level=2)
+    add_df_table(doc, eff_flat, "Classical learning curves: L2 logistic regression and XGBoost by number of training rows.")
+    add_df_table(doc, df_stack, "Stacking test: does the best language-model score add to full-data XGBoost?")
+    add_native_figure(doc, lambda: F.fig_sample_efficiency(df_eff, df_pred), "Classical learning curves (mean of five subsamples) with every language-model configuration placed at its number of in-context examples (stars: P(Yes); squares: stated probability).")
+
+    add_heading(doc, f"3.2.1 Few-shot loss of the P(Yes) signal in {f['model']}", level=3)
+    t_drv, t_mass, t_rs = _next_table(doc, 1), _next_table(doc, 2), _next_table(doc, 3)
     rows_txt = "; ".join(f"{k} shots: AUROC {f['auc'][k]:.3f} (95% CI {f['ci'][k]}), rho with age {f['age'][k]:+.2f}"
                          for k in sorted(f["auc"]))
     doc.add_paragraph(
         f"With P(Yes) scoring and the main protocol's fixed example set, {f['model']} ranked participants in the "
         f"right direction at 0 shots and in the wrong direction at {', '.join(str(k) for k in f['shots'])} shots "
         f"({rows_txt}). The upper confidence limit at {kmax} shots is below 0.5, so for this example set the "
-        f"reversal is not sampling noise. Table 4 gives the Spearman "
-        f"correlation of every model's P(Yes) with the outcome and with four strong predictors. At 0 shots "
-        f"{f['model']} scores rise with age, glycohemoglobin, systolic pressure, and glucose, like the other "
-        f"models. With examples in the prompt these correlations turn negative and grow with the number of "
-        f"examples. Its verbalized probabilities show no such reversal: their correlation with the outcome stays "
-        f"between {f['verb_min_label']:+.2f} and {f['verb_max_label']:+.2f}, weak but never clearly negative, and the three other models keep positive correlations with age at every "
-        f"shot count (lowest {f['others_min_age']:+.2f})."
-    )
+        f"reversal is not sampling noise. Table {t_drv} gives the Spearman correlation of every model's P(Yes) with "
+        f"the outcome and with four strong predictors. At 0 shots {f['model']} scores rise with age, "
+        f"glycohemoglobin, systolic pressure and glucose, like the other models. With examples in the prompt these "
+        f"correlations turn negative and grow with the number of examples. Its stated probabilities show no such "
+        f"reversal: their correlation with the outcome stays between {f['verb_min_label']:+.2f} and "
+        f"{f['verb_max_label']:+.2f}, and the three other models keep positive correlations with age at every shot "
+        f"count (lowest {f['others_min_age']:+.2f}).")
     doc.add_paragraph(
-        f"We checked the scoring path before attributing this to the model. The P(Yes) values in Table 1 are "
-        f"reproduced exactly from the response cache with the evaluation labels, the tokenizer pads on the left so "
-        f"the score is read at the last prompt token, each Yes and No variant is a single token, and the {kmax}-shot "
-        f"prompt is about {PROMPT_TOKENS_K32:,} tokens, well inside the model's context window. The same code "
-        f"produces positive rankings for the other three models."
-    )
+        f"We checked the scoring path before attributing this to the model. The P(Yes) values in Table {t_pred} are "
+        f"reproduced exactly from the response cache, the tokenizer pads on the left so the score is read at the last "
+        f"prompt token, each Yes and No variant is a single token, and the {kmax}-shot prompt is about "
+        f"{PROMPT_TOKENS_K32:,} tokens, well inside the model's context window. The same code gives positive rankings "
+        f"for the other three models.")
     mass_txt = ", ".join(f"{mf['mass'][k]:.2f} at {k}" for k in mf["shots"])
     doc.add_paragraph(
-        f"The score is the ratio P(Yes) / (P(Yes) + P(No)), which would carry little information if the model "
-        f"placed almost no probability on either answer. To test this we reran {mf['n']} participants from the "
-        f"evaluation set one prompt at a time and recorded the full next-token distribution (Table 5). "
-        f"{f['model']} placed a median Yes plus No probability of {mass_txt} shots (range "
-        f"{mf['mass_min']:.2f} to {mf['mass_max']:.2f}); most of the remainder went to \"{mf['leftover_token']}\", "
-        f"the start of an explanation. Yes or No was the single most likely next token in at least "
-        f"{mf['top_yesno_min']:.0%} of prompts at every shot count. The probability mass therefore does not "
-        f"collapse at long prompts, and the reversal is not a scoring artifact: on this subset "
-        f"AUROC fell from {mf['auc'][0]:.3f} to {mf['auc'][max(mf['shots'])]:.3f} and the correlation with age "
-        f"moved from {mf['age'][0]:+.2f} to {mf['age'][max(mf['shots'])]:+.2f}. For comparison, "
+        f"The ratio P(Yes) / (P(Yes) + P(No)) would carry little information if the model placed almost no "
+        f"probability on either answer. We therefore reran {mf['n']} participants one prompt at a time and recorded "
+        f"the full next-token distribution (Table {t_mass}). {f['model']} placed a median Yes plus No probability of "
+        f"{mass_txt} shots (range {mf['mass_min']:.2f} to {mf['mass_max']:.2f}); most of the remainder went to "
+        f"\"{mf['leftover_token']}\", the start of an explanation. Yes or No was the most likely next token in at least "
+        f"{mf['top_yesno_min']:.0%} of prompts at every shot count, so the mass does not collapse at long prompts, and "
+        f"on this subset AUROC still fell from {mf['auc'][0]:.3f} to {mf['auc'][max(mf['shots'])]:.3f}. "
         f"{mf['other_model']} placed a median {mf['other_mass_lo']:.2f} to {mf['other_mass_hi']:.2f} on Yes or No. "
-        f"Ratios from single prompts ranked participants in close agreement with the batched pipeline values "
-        f"(Spearman {mf['rank_min']:.2f} to {mf['rank_max']:.2f} for {f['model']}); exact values differ slightly "
-        f"because the pipeline scored prompts in padded batches."
-    )
+        f"Single-prompt ratios agreed closely with the batched pipeline values (Spearman {mf['rank_min']:.2f} to "
+        f"{mf['rank_max']:.2f} for {f['model']}).")
     rs_rows = "; ".join(f"{k} shots: AUROC {rs['auc'][k]:.3f} (95% CI {rs['ci'][k]}), rho with age {rs['age'][k]:+.2f}"
                         for k in rs["auc"].index)
     doc.add_paragraph(
         f"Because the main protocol shows every participant the same seeded example set, we repeated the few-shot "
-        f"runs on all 400 participants with a different, balanced example set drawn for each participant, keeping "
-        f"everything else unchanged (Table 6). {f['model']} no longer fell below chance ({rs_rows})"
+        f"runs on all 400 participants with a different balanced example set for each participant (Table {t_rs}). "
+        f"{f['model']} no longer fell below chance ({rs_rows})"
         + ("; every confidence interval includes 0.5" if rs["all_ci_cover_half"] else "")
         + f". The model therefore loses its zero-shot signal (AUROC {f['auc'][k0]:.3f}) whenever examples are added, "
-        f"while the systematic reversal against age seen with the fixed set depends on that particular set. The "
-        f"other three models reached AUROC {rs['others_auc'][0]:.3f} to {rs['others_auc'][1]:.3f} with "
-        f"per-participant examples, within {rs['others_shift']:.3f} of their fixed-set values, and their scores "
-        f"kept rising with age (lowest rho {rs['others_age_min']:+.2f})."
-    )
+        f"while the reversal against age depends on the particular fixed set. The other three models reached AUROC "
+        f"{rs['others_auc'][0]:.3f} to {rs['others_auc'][1]:.3f} with per-participant examples, within "
+        f"{rs['others_shift']:.3f} of their fixed-set values, and their scores kept rising with age (lowest rho "
+        f"{rs['others_age_min']:+.2f}).")
     add_df_table(doc, inversion_table(df_drv),
-                 "Table 4. Spearman correlation of next-token P(Yes) with the outcome and with key predictors, by model "
-                 "and shot count (400 participants).", max_rows=len(df_drv))
+                 "Spearman correlation of next-token P(Yes) with the outcome and with key predictors, by model and shot "
+                 "count (400 participants).")
     add_df_table(doc, mf["table"],
-                 f"Table 5. Probability placed on Yes or No at the answer position, by model and shot count "
-                 f"({mf['n']} participants, one prompt per forward pass).", max_rows=len(mf["table"]))
+                 f"Probability placed on Yes or No at the answer position, by model and shot count ({mf['n']} "
+                 "participants, one prompt per forward pass).")
     add_df_table(doc, rs["table"],
-                 "Table 6. Next-token P(Yes) with one fixed example set (main protocol) and with a different example "
-                 "set for each participant, by model and shot count (400 participants).", max_rows=len(rs["table"]))
-    add_heading(doc, "3. Discussion & Future Work", level=1)
-    doc.add_paragraph(
-        "Token-probability extraction unlocks substantially stronger ranking signal than verbalized probabilities "
-        "in small open-weight LLMs, yet even the best 0-shot LLM only matches a logistic regression trained on "
-        "~100 labeled participants. Adding labeled examples to the prompt did not help any model and erased the "
-        f"signal of {f['model']}; with one fixed example set it went further and ranked participants below chance. "
-        "Few-shot prompting therefore cannot be assumed to be a safe way to give a small model more information, "
-        "and the choice of examples matters: each configuration needs its own check against labeled data. Extending these tabular benchmarks to federated multi-site settings and hardware-accelerated "
-        "inference will be addressed in future phases."
-    )
-    add_limitations(doc, "3.1", SHARED_LIMITS + LLM_LIMITS + ["The evaluation set has 400 participants enriched for cases (100 with CHD), so intervals are wide and AUPRC and raw Brier scores do not carry over to the natural prevalence of about 4%."])
-    return finish(doc, DOC_OUT / "Paper3_SubsystemA_LLM_Prediction_v7.docx",
-                  overview_p3(model_names, df_pred, df_stack, df_eff, df_drv))
+                 "Next-token P(Yes) with one fixed example set (main protocol) and with a different example set for "
+                 "each participant, by model and shot count (400 participants).")
 
-
-def build_subsystem_b(model_names: list[str], df_topk, df_rank_all, df_biased, ss) -> Path:
-    """Build Paper 4, Subsystem B: Knowledge-Driven Variable Selection."""
-    m10, full = ss["means10"], ss["full48"]
-    dl, du, da, hy = (ss["diff"][(10, "LASSO")], ss["diff"][(10, "Univariate AUROC")], ss["diff"][(10, "Age only")],
-                      ss["hybrid"])
-    dc = ss["diff"][(10, "Clinical prior")]
-    L = "Language models (mean of 4)"
-    # the wording below depends on these directions; stop the build if a rerun changes them
-    assert (dl.loc[50:1000, "mean"] > 0).all() and dl.loc[2500, "mean"] < 0
-    assert (dc["mean"].abs() < 0.01).all() and (hy.loc[50:500, "mean"] > 0).all()
-    ranked = [c for c in m10.columns if c != "Age only"]
-    assert all((t.groupby(level="n_train").mean().loc[50:250, ranked].max(axis=1)
-                < t.groupby(level="n_train").mean().loc[50:250, "Age only"]).all() for t in ss["by_k"].values())
-    models_str = ", ".join(model_names)
-    doc = init_doc(
-        "Knowledge-Driven Variable Selection by Small Open-Weight Language Models vs. Data-Driven and Clinical Priors "
-        "in Coronary Heart Disease",
-        "Paper 4, Subsystem B: Zero-Data Feature Ranking and Reverse-Causation Exposure (v7)"
-    )
-    add_abstract(
-        doc,
-        f"Feature selection in clinical risk modeling typically relies on labeled data (e.g., LASSO, gradient "
-        f"boosting importance, mutual information). We evaluate Subsystem B: whether {len(model_names)} non-Chinese "
-        f"open-weight small LLMs ({models_str}) can rank 48 NHANES predictors using only each variable's name and "
-        f"measurement unit, without seeing any patient records. Downstream L2 Logistic Regression and XGBoost "
-        f"models trained on the top-k LLM-selected variables (k ∈ {{2, 4, 6, 8, 10, 15, 20}}) achieve test AUROCs "
-        f"competitive with LASSO and analyst clinical priors, while revealing how prior medical knowledge interacts "
-        f"with biased/reverse-causation variables. With 50 to 250 training rows, the language-model rankings gave a "
-        f"higher top-10 AUROC than a LASSO ranking fitted on the same rows (mean gain "
-        f"{_rng(dl.loc[50:250, 'mean'], '{:.3f}')}), but matched rather than exceeded the analyst's prior, and age "
-        f"alone did better (AUROC {m10['Age only'].iloc[0]:.3f}). Federated and hardware extensions are reserved for future phases.",
-        "Variable Selection, Feature Ranking, Medical Priors, LASSO, Open-Weight LLMs, Coronary Heart Disease"
-    )
-    add_heading(doc, "1. Introduction & Protocol", level=1)
+    add_heading(doc, "3.3 Experiment B: variable selection", level=2)
+    t = df_topk.set_index(["Learner", "Ranking"])["10"]
+    llm10 = t[[i for i in t.index if i[0] == "Logistic regression" and i[1].startswith("LLM-Select")]]
     doc.add_paragraph(
-        "For each of the 48 NHANES predictors, every LLM is prompted independently with only the variable's "
-        "human-readable label and unit and asked to score its clinical importance for CHD risk prediction. "
-        "Resulting rankings are evaluated by training leakage-free L2 Logistic Regression and XGBoost models on "
-        "the top-k features and comparing against LASSO, gradient boosting importance, univariate AUROC, mutual "
-        "information, an analyst clinical prior, and random baselines."
-    )
-    add_native_figure(doc, F.design_p4, "Subsystem B protocol: zero-data scoring of predictors, rankings, and top-k evaluation.")
-    add_heading(doc, "2. Experimental Results", level=1)
-    add_df_table(doc, df_topk, "Table 1. Top-k Test AUROC Across LLM-Select, Data-Driven, Clinical Prior, and Random Rankings.")
-    add_df_table(doc, df_biased, "Table 2. Assigned Ranks of Known Reverse-Causation / Biased Variables Across Selection Methods.")
+        f"With the top 10 variables, logistic regression reached AUROC {_rng(llm10.values, '{:.3f}')} on the "
+        f"language-model rankings against {t.loc[('Logistic regression', 'LASSO')]:.3f} for LASSO fitted on the full "
+        "training split.")
+    add_df_table(doc, df_topk, "Top-k test AUROC for the language-model, data-driven, clinical and random rankings.")
+    add_df_table(doc, df_biased, "Ranks given to known reverse-causation and biased variables by each selection method.")
     add_native_figure(doc, lambda: F.fig_topk(df_topk), "Test AUROC of logistic regression (A) and XGBoost (B) trained on the top-k variables of each ranking (thick lines: language models and clinical prior; dashed: random).")
     add_table_figure(doc, lambda d: shaded_matrix(d, F.rank_agreement(df_rank_all), -1, 1),
                      "Spearman agreement between the variable rankings (red: agreement, blue: disagreement).")
-    add_heading(doc, "2.1 Variable Selection with Few Labelled Rows", level=2)
-    doc.add_paragraph(
-        f"The comparison above fits the data-driven rankings on the full training split. To test the setting in which "
-        f"a zero-data ranking should matter most, we drew {ss['draws']} stratified samples at each of "
-        f"{len(ss['sizes'])} training sizes ({', '.join(f'{n:,}' for n in ss['sizes'])} rows), with at least five cases "
-        f"per sample (mean {ss['cases'].loc[50]:.1f} cases at 50 rows and {ss['cases'].loc[250]:.1f} at 250). The LASSO "
-        f"and univariate rankings were refitted on each sample, with ties among zero LASSO coefficients broken at "
-        f"random; the language-model and clinical rankings stayed fixed. Logistic regression was then trained on the "
-        f"top 4, 6 or 10 variables of each ranking using the same sample and scored on the full test split. We also "
-        f"fitted three models on all 48 variables, including a LASSO whose penalty on each variable is reduced "
-        f"according to the mean language-model rank. Sizes, rankings and measures were fixed before the run. The "
-        f"age-only model was added afterwards, because every language-model, clinical and full-data ranking places age first or second, and is therefore a "
-        f"post hoc comparison.")
+    add_heading(doc, "3.3.1 Variable selection with few labelled rows", level=3)
     tab = m10.copy()
     tab.columns = [c if c == "Age only" else f"{c}, top 10" for c in tab.columns]
     tab = tab.join(full.rename(columns=lambda c: f"{c}, all 48"))
@@ -1446,119 +1223,35 @@ def build_subsystem_b(model_names: list[str], df_topk, df_rank_all, df_biased, s
         f"ranking the gain at 50 to 250 rows was smaller ({_rng(du.loc[50:250, 'mean'], '{:.3f}')}), so part of the "
         f"advantage reflects how unstable LASSO is with a handful of cases.")
     doc.add_paragraph(
-        f"Two comparisons limit the claim. First, the clinical prior performed as well as the language models at every "
-        f"size (mean differences within {dc['mean'].abs().max():.3f}), so the benefit comes from prior knowledge rather "
-        f"than from language models specifically. Second, age alone reached AUROC {m10['Age only'].iloc[0]:.3f}. With 10 "
+        f"Two comparisons limit the claim. The clinical prior performed as well as the language models at every size "
+        f"(mean differences within {dc['mean'].abs().max():.3f}), so the benefit comes from prior knowledge rather "
+        f"than from language models specifically. Age alone reached AUROC {m10['Age only'].iloc[0]:.3f}; with 10 "
         f"variables the language-model rankings fell short of it by {_rng(-da.loc[50:250, 'mean'], '{:.3f}')} at 50 to "
         f"250 rows, were level at 500 ({da.loc[500, 'mean']:+.3f}), and were ahead only from 1,000 rows "
-        f"({da.loc[1000, 'mean']:+.3f}). With so few cases, estimating more coefficients cost more than the extra "
-        f"variables added.")
+        f"({da.loc[1000, 'mean']:+.3f}).")
     doc.add_paragraph(
         f"Using the language-model ranking as a prior inside LASSO raised AUROC over plain LASSO by "
         f"{_rng(hy.loc[50:500, 'mean'], '{:.3f}')} at 50 to 500 rows, in {_rng(hy.loc[50:500, 'win'], '{:.0%}')} of "
         f"draws, and made no difference with the full split. The ranges across draws are wide and include zero for "
         f"this comparison at every size. They describe variation between training samples only: all models share one "
         f"test split, so they are not confidence intervals for a new population.")
-    add_heading(doc, "3. Discussion & Future Work", level=1)
-    doc.add_paragraph(
-        "Using only variable names and units, small open-weight LLMs recover compact feature sets that perform close to "
-        "data-driven LASSO selection on the full training split. When labelled rows are few, their rankings are more "
-        "reliable than a LASSO ranking fitted on those rows. This is an advantage of prior knowledge, not of language "
-        "models over experts: an analyst's list did equally well. It is also not a reason to fit a multivariable model "
-        "on very few cases, since age alone did better up to 250 rows. In practice, a knowledge-based ranking is most "
-        "useful as a default when no expert list exists, and should be reported next to a simple age-based model.")
-    doc.add_paragraph(
-        "Federated feature selection and hardware-constrained sensor subsetting "
-        "will be explored in subsequent phases."
-    )
-    add_limitations(doc, "3.1", SHARED_LIMITS + LLM_LIMITS + ["The clinical prior was written by one analyst, and the age-only comparison in the small-sample experiment was added after the main results were seen."])
-    return finish(doc, DOC_OUT / "Paper4_SubsystemB_Variable_Selection_v7.docx",
-                  overview_p4(model_names, df_topk, df_biased, ss))
 
-
-KAPPA_COL = "Cohen's kappa"
-
-
-def _top_label(df_full: pd.DataFrame, df_agg: pd.DataFrame) -> str:
-    """Return the category the language models used most often across all associations."""
-    return df_full[list(_ix(df_agg).index)].stack().value_counts().index[0].replace("_", " ")
-
-
-def _confusion_tables(doc: Document, df_full: pd.DataFrame, df_agg: pd.DataFrame) -> None:
-    """Add one shaded confusion table per model: reference category against the model's label."""
-    cats = ["risk_factor", "reverse_causation", "confounded_marker", "detection_bias", "no_meaningful_association"]
-    short = {"risk_factor": "Risk factor", "reverse_causation": "Reverse causation", "confounded_marker": "Confounded",
-             "detection_bias": "Detection bias", "no_meaningful_association": "Null", "unparsed": "Unparsed"}
-    agg = _ix(df_agg)
-    for m in agg.index:
-        lab = df_full[m].where(df_full[m].isin(cats), "unparsed")
-        cols = cats + (["unparsed"] if (lab == "unparsed").any() else [])
-        cm = pd.crosstab(df_full["Reference"], lab).reindex(index=cats, columns=cols, fill_value=0)
-        cm.index = [short[c] for c in cm.index]
-        cm.columns = [short[c] for c in cm.columns]
-        kap = agg.loc[m, "Cohen's kappa"]
-        shaded_matrix(doc, cm, 0, max(1, cm.values.max()), fmt="{:.0f}", diverging=False,
-                      title=f"{m} (Cohen's kappa {kap:.2f})")
-
-
-def build_subsystem_c(model_names: list[str], df_critic_agg, df_critic_full, df_ref, cs) -> Path:
-    """Build Paper 5, Subsystem C: Causal Critique."""
-    sm, sc = cs["summary"], cs["main"]
-    MG, GM, PH, LL = "MedGemma-4B-IT", "Gemma-3-4B-IT", "Phi-4-mini-instruct", "Llama-3.2-3B-Instruct"
-    n_ord = len(cs["orders"])
-    # the wording of section 2.1 depends on these findings; stop the build if a rerun changes them
-    assert cs["improved"] == [MG, GM] and len(cs["better"][MG]) == n_ord and len(cs["better"][GM]) == 2
-    assert not cs["better"][PH] and not cs["better"][LL] and sc.max() < 0.41 and cs["chol"][GM] == 1
-    assert sc[GM] == cs["range"][GM][1]
-    models_str = ", ".join(model_names)
-    doc = init_doc(
-        "Can Small Open-Weight Language Models Detect Reverse Causation and Confounding? "
-        "A 21-Association Causal Critique Benchmark in Coronary Heart Disease",
-        "Paper 5, Subsystem C: Epidemiological Reasoning and Reverse-Causation Traps (v7)"
-    )
-    add_abstract(
-        doc,
-        f"Observational health surveys contain strong statistical associations that reflect post-diagnosis "
-        f"treatment rather than etiology, most notably inverse associations between prevalent CHD and total "
-        f"cholesterol, systolic blood pressure, and resting pulse. We evaluate Subsystem C: the ability of "
-        f"{len(model_names)} non-Chinese open-weight small LLMs ({models_str}) to classify 21 age-adjusted NHANES "
-        f"associations into five epidemiological categories (risk factor, reverse causation, confounded marker, "
-        f"detection bias, or null). Agreement with the reference standard is quantified via Cohen's kappa and "
-        f"per-class error analysis, exposing persistent blind spots in small-model causal auditing. With the original "
-        f"prompt, kappa was {_rng(_ix(df_critic_agg)[KAPPA_COL])}. A structured prompt, fixed before the run, added "
-        f"category definitions, worked examples from other diseases and a reasoning step. It raised kappa to "
-        f"{_rng(sc)}, with a paired 95% interval excluding zero for two of four models, but only one of these gains "
-        f"held in all {n_ord} orderings of the categories. Federated "
-        f"learning and hardware deployment are planned as future phases.",
-        "Causal Critique, Reverse Causation, Confounding, Epidemiology, Open-Weight LLMs, Coronary Heart Disease"
-    )
-    add_heading(doc, "1. Introduction & Protocol", level=1)
-    doc.add_paragraph(
-        "Each model is presented with 21 observed age-adjusted predictor-CHD associations (odds ratios with 95% "
-        "CIs) derived from the leakage-free NHANES cohort and asked to classify each into one of five "
-        "categories: risk factor, reverse causation, confounded marker, detection bias, or null. We specifically "
-        "audit whether models recognize inverse lipid, pulse, and blood-pressure associations as reverse causation "
-        "driven by secondary-prevention pharmacotherapy."
-    )
-    add_native_figure(doc, F.design_p5, "Subsystem C protocol: observed associations, critique prompt, categories, reference labels and agreement.")
-    add_heading(doc, "2. Experimental Results", level=1)
-    add_df_table(doc, df_critic_agg, "Table 1. Causal Critique Agreement (Cohen's Kappa, Raw Agreement, and Cholesterol Reverse-Causation Detection).")
-    add_df_table(doc, df_ref, "Table 2. Reference Epidemiological Labels for the 21 Observed NHANES Associations.", max_rows=25)
+    add_heading(doc, "3.4 Experiment C: causal critique", level=2)
+    t_crit = _next_table(doc)
+    add_df_table(doc, df_critic_agg, "Causal critique agreement with the reference labels (Cohen's kappa, raw agreement, and whether cholesterol was labelled reverse causation).")
+    add_df_table(doc, df_ref, "Reference labels for the 21 observed NHANES associations.")
+    f_conf = doc._chd.n_fig + 1
     add_table_figure(doc, lambda d: _confusion_tables(d, df_critic_full, df_critic_agg),
                      "Reference label (rows) against each model's label (columns), counts of the 21 associations; darker cells hold more associations.")
-    add_heading(doc, "2.1 Does a Structured Prompt Help?", level=2)
     doc.add_paragraph(
-        "The original prompt gives each category one short line and asks for the label before any explanation, so a poor "
-        "score could reflect the prompt rather than the model. We compared it with two alternatives on the same "
-        f"{cs['n']} associations, models and greedy decoding. The first used fuller category definitions only. The second, "
-        "the structured prompt, was the primary comparison: the same definitions, one worked example per category, and "
-        "up to five sentences of reasoning before the label. The examples came from gout, glaucoma, lung cancer and "
-        "migraine and used none of the study variables. The structured prompt was also run with the categories and "
-        f"examples listed in {n_ord - 1} rotated orders. The prompts and the criterion for improvement (a 95% paired "
-        "bootstrap interval for the change in kappa that excludes zero) were fixed before the run, and no prompt was "
-        "revised afterwards. The original prompt was rerun as a control and reproduced the labels in Figure 2 for at least "
-        f"{int(sm.xs('original', level=1)['Same as pipeline'].min())} of {cs['n']} associations per model, so its kappa "
-        "differs slightly from Table 1 for two models.")
+        f"With the original prompt, kappa was {_rng(_ix(df_critic_agg)[KAPPA_COL])}. Three models used "
+        f"'{_top_label(df_critic_full, df_critic_agg)}' as a default label and {MG} labelled most associations reverse "
+        "causation; none labelled the cholesterol association correctly.")
+    add_heading(doc, "3.4.1 Does a structured prompt help?", level=3)
+    doc.add_paragraph(
+        f"The original prompt was rerun as a control and reproduced the labels in Figure {f_conf} for at least "
+        f"{int(sm.xs('original', level=1)['Same as pipeline'].min())} of {cs['n']} associations per model, so its "
+        f"kappa differs slightly from Table {t_crit} for two models.")
     lab = {"original": "Original", "definitions": "Definitions only", "structured": "Structured"}
     tab = pd.DataFrame([{"Model": m, "Prompt": lab[a],
                          "Kappa (95% CI)": f"{r['Kappa']:.2f} ({r['Kappa lo']:.2f} to {r['Kappa hi']:.2f})",
@@ -1593,84 +1286,86 @@ def build_subsystem_c(model_names: list[str], df_critic_agg, df_critic_full, df_
     quote = "cholesterol levels are measured before the diagnosis"
     assert quote in ph
     doc.add_paragraph(
-        f"The order check shows how unstable the labels are. Only {cs['stable'].min()} to {cs['stable'].max()} of "
-        f"{cs['n']} associations received the same label from a model in all {n_ord} orders. The written reasoning was "
-        f"also unreliable. For total cholesterol, {PH} stated that \"{quote}\", although the prompt says that predictors "
-        f"were measured after any diagnosis. {GM} labelled cholesterol correctly in the main order and in no other.")
+        f"Only {cs['stable'].min()} to {cs['stable'].max()} of {cs['n']} associations received the same label from a "
+        f"model in all {n_ord} orders. The written reasoning was also unreliable. For total cholesterol, {PH} stated "
+        f"that \"{quote}\", although the prompt says that predictors were measured after any diagnosis. {GM} labelled "
+        f"cholesterol correctly in the main order and in no other. The prompts were written with knowledge of the "
+        "reference labels and of the original answers, and the gout example shows the same pattern that cholesterol "
+        "requires, so a correct label there partly reflects applying a demonstrated pattern.")
+
+    add_heading(doc, "3.5 Experiment D: explanation faithfulness", level=2)
+    add_df_table(doc, df_faith, "Explanation faithfulness against TreeSHAP: grounded and ungrounded explanations and the template reference.")
+    add_native_figure(doc, F.fig_shap, "Global TreeSHAP importance of the leakage-free XGBoost model: mean absolute SHAP value of the 18 strongest features, coloured by the direction of their effect.")
+    add_native_figure(doc, lambda: F.fig_faithfulness(df_faith), "Grounded and ungrounded explanation faithfulness for each model (means over 40 participants).")
     doc.add_paragraph(
-        "Four limits apply. The prompts were written with knowledge of the reference labels and of the models' original "
-        "answers. The gout example shows the same pattern that cholesterol requires, a treatment that lowers a true risk "
-        "factor, so a correct label there reflects applying a demonstrated pattern. The reference labels come from one "
-        f"analyst and are provisional. With {cs['n']} associations the intervals are wide, and a moderate gain could have "
-        "been missed.")
-    add_heading(doc, "3. Discussion & Future Work", level=1)
+        f"Given the SHAP attributions, the models reported them mostly correctly (top-5 claim precision "
+        f"{_rng(g_faith['Claim precision (top 5)'])}); without them precision fell to "
+        f"{_rng(u_faith['Claim precision (top 5)'])} and unsupported claims rose from "
+        f"{_rng(g_faith['Unsupported claims'])} to {_rng(u_faith['Unsupported claims'])}. Grounding fixed precision "
+        f"but not coverage: top-3 recall was {_rng(g_faith['Top-3 recall'])} even when grounded.")
+
+    # ---------------------------------------------------------------- 4. Discussion
+    add_heading(doc, "4. Discussion", level=1)
     doc.add_paragraph(
-        f"With a short prompt, small open-weight LLMs lean on a single default label, '{_top_label(df_critic_full, df_critic_agg)}' "
-        f"for three models and 'reverse causation' for {MG}, even when presented with explicit inverse odds ratios, and none flagged cholesterol as reverse causation. Part of that "
-        "failure belongs to the prompt: definitions, worked examples and a reasoning step improved agreement for two of "
-        "four models. They did not make the models dependable. Kappa did not exceed "
-        f"{max(v[1] for v in cs['range'].values()):.2f} in any category order, and labels changed when the same categories were listed in a different order. Evaluations of this kind should "
-        "therefore report more than one prompt and more than one category order. Small LLMs cannot yet serve as autonomous "
-        "epidemiological auditors, and a larger item set labelled by several experts is the next step. Multi-site federated auditing and hardware deployment "
-        "are planned for future work."
-    )
-    add_limitations(doc, "3.1", SHARED_LIMITS + LLM_LIMITS + ["The benchmark has only 21 associations, labelled by one analyst without a second rater, so kappa values are imprecise and the reference labels themselves are not validated. Labels also changed with the order in which the categories were listed."])
-    return finish(doc, DOC_OUT / "Paper5_SubsystemC_Causal_Critique_v7.docx",
-                  overview_p5(model_names, df_critic_agg, df_critic_full, cs))
+        "Across four tasks, small open-weight language models did not replace simple baselines. As predictors they "
+        "were worth about a hundred labelled records and ranked participants less well than age alone. Next-token "
+        "probabilities were the better way to read them, but adding examples to the prompt never helped and erased "
+        f"the signal of {f['model']}; with one fixed example set it went below chance. Few-shot prompting is therefore "
+        "not a safe default, and each configuration, including the choice of examples, needs its own check against "
+        "labelled data.")
+    doc.add_paragraph(
+        "Where the task rests on prior knowledge or on information handed to the model, results were better. Rankings "
+        "from variable names alone came close to LASSO and were more reliable than LASSO fitted on very few rows, but "
+        "an analyst's list did equally well and age alone did better up to 250 rows, so the benefit is that of prior "
+        "knowledge rather than of language models. Explanations were faithful mainly when the SHAP values were "
+        "supplied, which makes grounding a requirement rather than an option, and even then they missed many of the "
+        "model's main drivers.")
+    doc.add_paragraph(
+        "The models were not reliable judges of causal structure. With a short prompt they leaned on one default "
+        "label; definitions, worked examples and a reasoning step helped two of four models, but kappa stayed below "
+        f"{max(v[1] for v in cs['range'].values()):.2f} in every category order and labels changed when the same "
+        "categories were listed differently. Evaluations of this kind should report more than one prompt and more "
+        "than one category order.")
+    add_limitations(doc, "4.1", SHARED_LIMITS + LLM_LIMITS + [
+        "The evaluation set has 400 participants enriched for cases (100 with CHD), so intervals are wide and AUPRC "
+        "and raw Brier scores do not carry over to the natural prevalence of about 4%.",
+        "The clinical prior and the 21 causal reference labels were written by one analyst, without a second rater, "
+        "so kappa values are imprecise and the reference labels are not validated. The age-only comparison in the "
+        "small-sample experiment was added after the main results were seen.",
+        "Claims were extracted from every explanation by Phi-4-mini-instruct, which is also one of the four models "
+        "tested, so its own explanations may be scored more favourably. A second extractor or human scoring of a "
+        "sample would test this."])
+    return finish(doc, DOC_OUT / "Paper2_LLM_Evaluation_v7.docx",
+                  overview_p2(model_names, df_pred, df_topk, df_critic_agg, df_faith, df_uni, df_eff, ss, cs))
 
 
-def build_subsystem_d(model_names: list[str], df_faith) -> Path:
-    """Build Paper 6: Subsystem D: Explanation Faithfulness."""
-    models_str = ", ".join(model_names)
-    doc = init_doc(
-        "Faithfulness of Small Open-Weight LLM Clinical Explanations Under Counter-Intuitive SHAP Attributions "
-        "in Coronary Heart Disease",
-        "Paper 6, Subsystem D: Grounded vs. Ungrounded Narrative Explanations Against TreeSHAP (v7)"
-    )
-    add_abstract(
-        doc,
-        f"Deploying machine learning risk models in clinical workflows increasingly pairs tabular classifiers with "
-        f"LLM-generated narrative explanations. We evaluate Subsystem D across {len(model_names)} non-Chinese "
-        f"open-weight small LLMs ({models_str}) on 40 test participants explained by TreeSHAP attributions of our "
-        f"leakage-free XGBoost model. Each model generates explanations under two conditions, grounded (given the "
-        f"model's top SHAP attributions) and ungrounded (given only the patient vignette and predicted risk), and "
-        f"a fixed non-Chinese claim extractor (Phi-4-mini-instruct) extracts structured (variable, direction) "
-        f"claims for automated scoring against TreeSHAP. Grounding dramatically improves top-5 claim precision "
-        f"and direction accuracy while sharply reducing unsupported claims, yet counter-intuitive reverse-causation "
-        f"attributions (e.g., low cholesterol increasing predicted risk) remain a key faithfulness stress test. "
-        f"Federated learning and hardware implementation are planned as subsequent phases.",
-        "Explanation Faithfulness, TreeSHAP, Grounded Explanations, Hallucination, Open-Weight LLMs, Coronary Heart Disease"
-    )
-    add_heading(doc, "1. Introduction & Protocol", level=1)
-    doc.add_paragraph(
-        "For 40 stratified test participants, we compute exact variable-level TreeSHAP attributions from the "
-        "leakage-free XGBoost model. Each LLM generates a physician-facing narrative explanation with SHAP "
-        "attributions provided (grounded) and without them (ungrounded). A fixed non-Chinese extractor "
-        "(Phi-4-mini-instruct) parses all factual claims into (variable, direction) tuples, which are scored "
-        "against TreeSHAP for top-5 precision, top-3 recall, overall direction accuracy, cholesterol-specific "
-        "direction accuracy, and unsupported claim rate, alongside a deterministic template reference."
-    )
-    add_native_figure(doc, F.design_p6, "Subsystem D protocol: participants, SHAP attributions, explanation conditions, claim extraction and scoring.")
-    add_heading(doc, "2. Experimental Results", level=1)
-    add_df_table(doc, df_faith, "Table 1. Subsystem D Explanation Faithfulness Metrics (Grounded vs. Ungrounded vs. Template Reference).")
-    add_native_figure(doc, F.fig_shap, "Global TreeSHAP importance of the leakage-free XGBoost model: mean absolute SHAP value of the 18 strongest features, colored by the direction of their effect.")
-    add_native_figure(doc, lambda: F.fig_faithfulness(df_faith), "Grounded and ungrounded explanation faithfulness across open-weight LLMs (means over 40 participants).")
-    add_heading(doc, "3. Discussion & Future Work", level=1)
-    doc.add_paragraph(
-        "Ungrounded LLM explanations hallucinate plausible clinical narratives that diverge sharply from the "
-        "underlying model's actual decision logic, whereas SHAP-grounded prompting raises top-5 claim precision "
-        f"to {_rng(df_faith.loc[df_faith['Condition'] == 'grounded', 'Claim precision (top 5)'])} and cuts unsupported "
-        "claims substantially. Counter-intuitive reverse-causation attributions provide "
-        "a sharp diagnostic test of whether an LLM faithfully reports model behavior rather than substituting "
-        "textbook priors. Federated explainability and hardware-level deployment are planned for future phases."
-    )
-    add_limitations(doc, "3.1", SHARED_LIMITS + LLM_LIMITS + ["Claims were extracted from every explanation by Phi-4-mini-instruct, which is also one of the four models tested, so its own explanations may be scored more favourably. A second extractor or human scoring of a sample would test this."])
-    return finish(doc, DOC_OUT / "Paper6_SubsystemD_Explanation_Faithfulness_v7.docx",
-                  overview_p6(model_names, df_faith))
+KAPPA_COL = "Cohen's kappa"
+
+
+def _top_label(df_full: pd.DataFrame, df_agg: pd.DataFrame) -> str:
+    """Return the category the language models used most often across all associations."""
+    return df_full[list(_ix(df_agg).index)].stack().value_counts().index[0].replace("_", " ")
+
+
+def _confusion_tables(doc: Document, df_full: pd.DataFrame, df_agg: pd.DataFrame) -> None:
+    """Add one shaded confusion table per model: reference category against the model's label."""
+    cats = ["risk_factor", "reverse_causation", "confounded_marker", "detection_bias", "no_meaningful_association"]
+    short = {"risk_factor": "Risk factor", "reverse_causation": "Reverse causation", "confounded_marker": "Confounded",
+             "detection_bias": "Detection bias", "no_meaningful_association": "Null", "unparsed": "Unparsed"}
+    agg = _ix(df_agg)
+    for m in agg.index:
+        lab = df_full[m].where(df_full[m].isin(cats), "unparsed")
+        cols = cats + (["unparsed"] if (lab == "unparsed").any() else [])
+        cm = pd.crosstab(df_full["Reference"], lab).reindex(index=cats, columns=cols, fill_value=0)
+        cm.index = [short[c] for c in cm.index]
+        cm.columns = [short[c] for c in cm.columns]
+        kap = agg.loc[m, "Cohen's kappa"]
+        shaded_matrix(doc, cm, 0, max(1, cm.values.max()), fmt="{:.0f}", diverging=False,
+                      title=f"{m} (Cohen's kappa {kap:.2f})")
 
 
 def main() -> None:
-    """Load verified v7 tables, generate updated Figure 1, and build all 6 .docx manuscripts."""
+    """Load verified v7 tables, generate updated Figure 1, and build both .docx manuscripts."""
     df_bench = pd.read_csv(TAB / "04_benchmark_leaderboard.csv")
     df_proto = pd.read_csv(TAB / "03_protocol_comparison.csv")
     df_imb = pd.read_csv(TAB / "06_imbalance_strategies.csv")
@@ -1700,11 +1395,8 @@ def main() -> None:
     cs = critic_facts(TAB.parent / "diagnostics")
     outputs = [
         build_paper1(df_bench, df_proto, df_imb, df_sub, df_temp, summary, df_assoc, df_port, df_ref),
-        build_paper2(model_names, df_pred, df_topk, df_critic_agg, df_faith, df_uni, df_drv, df_eff_mi, ss, cs),
-        build_subsystem_a(model_names, df_pred, df_stack, df_eff_mi, df_drv, TAB.parent / "diagnostics"),
-        build_subsystem_b(model_names, df_topk, df_rank_all, df_biased, ss),
-        build_subsystem_c(model_names, df_critic_agg, df_critic_full, df_ref, cs),
-        build_subsystem_d(model_names, df_faith),
+        build_paper2(model_names, df_pred, df_stack, df_eff_mi, df_drv, df_topk, df_rank_all, df_biased,
+                     df_critic_agg, df_critic_full, df_ref, df_faith, df_uni, ss, cs),
     ]
     print(f"Generated {len(outputs)} v7 Word manuscripts for models {model_names}:")
     for p in outputs:

@@ -1,7 +1,7 @@
 # CHD: leakage-free ML and small open-weight LLMs on NHANES
 
 Detection of prevalent coronary heart disease (CHD) from NHANES survey data (37,079 adults, 48 predictors), with
-a leakage-free classical benchmark and four tests of small open-weight language models. The results feed six
+a leakage-free classical benchmark and four tests of small open-weight language models. The results feed two
 papers and one project report. The longer description is in `README.docx`.
 
 ## Layout
@@ -12,9 +12,9 @@ papers and one project report. The longer description is in `README.docx`.
 | `Implementation/` | `run_chd_v7.py` (main pipeline) and `CHD_AllModels_v7.ipynb` (the same steps as a notebook); `diag_*.py` follow-up analyses; `submit_*.slurm` job scripts |
 | `Implementation/logs/` | Slurm logs (not in git) |
 | `Outputs-Tables-Figures-Models/outputs_v7/` | tables, figure data, figures, saved models, LLM response cache, `results_summary.json`, `diagnostics/` (not in git) |
-| `Manuscripts/` | `build_all_manuscripts_v7.py` builds the six papers into `Manuscripts/v7/`; `chd_figures.py`, `chd_wordcharts.py` and `wordfig.py` draw native Word charts |
+| `Manuscripts/` | `build_all_manuscripts_v7.py` builds the two papers (Paper 1: leakage audit and benchmark; Paper 2: the four language-model experiments) into `Manuscripts/v7/`; `chd_figures.py`, `chd_wordcharts.py` and `wordfig.py` draw native Word charts |
 | `Reports/` | `build_report_v7.py` builds the v7 project report |
-| `archive/` | v6 papers, notebooks and outputs, older v7 output snapshots (not in git) |
+| `archive/` | v6 papers, notebooks and outputs, older v7 output snapshots, and the separate Papers 3 to 6 from before they were merged into Paper 2 (not in git) |
 
 No path in the code is tied to where the folder sits: scripts find the project folder from their own location
 (set `CHD_ROOT` to override).
@@ -22,7 +22,7 @@ No path in the code is tied to where the folder sits: scripts find the project f
 ## Running
 
 Main pipeline (GPU, about 10 minutes with the LLM cache, about 75 minutes without it). It rewrites `outputs_v7/`
-and then rebuilds the six papers:
+and then rebuilds the two papers:
 
     cd Implementation && sbatch submit_chd_v7.slurm
 
