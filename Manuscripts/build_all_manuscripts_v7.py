@@ -727,7 +727,37 @@ def critic_facts(diag_dir: Path) -> dict:
             "n_rc": int((ref == "reverse_causation").sum()),
             "range": {m: (sm.loc[[(m, a) for a in orders], "Kappa"].min(), sm.loc[[(m, a) for a in orders], "Kappa"].max())
                       for m in models},
-            "main": sm.xs("structured", level=1)["Kappa"]}
+            "main": sm.xs("structured", level=1)["Kappa"],
+            "ci": pd.read_csv(diag_dir / "critic_agreement_ci.csv", index_col="Model"),
+            "rater2": _second_rater(diag_dir / "second_rater")}
+
+
+def _second_rater(folder: Path):
+    """Agreement table from the second, blinded rater (diag_critic_agreement.py), or None until the form is returned."""
+    f = folder / "critic_second_rater_summary.csv"
+    return pd.read_csv(f, index_col="Comparison") if f.exists() else None
+
+
+def critic_ci_table(df_agg: pd.DataFrame, ci: pd.DataFrame) -> pd.DataFrame:
+    """Table 14c with 95% bootstrap intervals over the 21 associations (diag_critic_agreement.py)."""
+    agg = _ix(df_agg)
+    assert (ci.loc[agg.index, "Kappa"] - agg[KAPPA_COL]).abs().max() < 1e-9, "CI file is stale: rerun diag_critic_agreement.py"
+    return pd.DataFrame({"Model": agg.index,
+                         "Cohen's kappa (95% CI)": [f"{r.Kappa:.2f} ({r['Kappa lo']:.2f} to {r['Kappa hi']:.2f})" for _, r in ci.loc[agg.index].iterrows()],
+                         "Agreement (95% CI)": [f"{r.Agreement:.2f} ({r['Agreement lo']:.2f} to {r['Agreement hi']:.2f})" for _, r in ci.loc[agg.index].iterrows()],
+                         "Cholesterol labelled reverse causation": ["Yes" if v else "No" for v in agg.iloc[:, -1].astype(str).eq("True")]})
+
+
+def critic_ci_text(ci: pd.DataFrame) -> str:
+    """Sentence on how wide the kappa intervals are; asserts the facts it states."""
+    above = ci.index[ci["Kappa lo"] > 0].tolist()
+    flat = ci.index[(ci["Kappa lo"] == 0) & (ci["Kappa hi"] == 0)].tolist()
+    assert above == ["Phi-4-mini-instruct"] and len(flat) == 2 and (ci["Kappa hi"] < 0.6).all()
+    lo, hi = ci.loc[above[0], ["Kappa lo", "Kappa hi"]]
+    return (f"With 21 associations the intervals are wide. Only {above[0]} had an interval above zero ({lo:.2f} to "
+            f"{hi:.2f}), and no upper limit reached 0.6. The intervals for {flat[0]} and {flat[1]} are a single point "
+            f"because these models gave the same label to every association they parsed, and kappa is then zero in "
+            f"every resample.")
 
 
 def critic_text(cs) -> str:
@@ -1238,7 +1268,11 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
 
     add_heading(doc, "3.4 Experiment C: causal critique", level=2)
     t_crit = _next_table(doc)
-    add_df_table(doc, df_critic_agg, "Causal critique agreement with the reference labels (Cohen's kappa, raw agreement, and whether cholesterol was labelled reverse causation).")
+    tab_ci = critic_ci_table(df_critic_agg, cs["ci"])
+    tab_ci.attrs["widths"] = [1.9, 1.75, 1.75, 1.3]
+    add_df_table(doc, tab_ci, "Causal critique agreement with the reference labels: Cohen's kappa and raw agreement, "
+                 "with 95% bootstrap intervals over the 21 associations (5,000 resamples), and whether cholesterol was "
+                 "labelled reverse causation.")
     add_df_table(doc, df_ref, "Reference labels for the 21 observed NHANES associations.")
     f_conf = doc._chd.n_fig + 1
     add_table_figure(doc, lambda d: _confusion_tables(d, df_critic_full, df_critic_agg),
@@ -1246,7 +1280,20 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
     doc.add_paragraph(
         f"With the original prompt, kappa was {_rng(_ix(df_critic_agg)[KAPPA_COL])}. Three models used "
         f"'{_top_label(df_critic_full, df_critic_agg)}' as a default label and {MG} labelled most associations reverse "
-        "causation; none labelled the cholesterol association correctly.")
+        "causation; none labelled the cholesterol association correctly. " + critic_ci_text(cs["ci"]))
+    r2 = cs["rater2"]
+    if r2 is not None:
+        hr = r2.loc["Reference rater vs second rater"]
+        ms = r2.drop("Reference rater vs second rater")
+        doc.add_paragraph(
+            f"A second rater, blinded to the reference labels and to every model answer, labelled the same 21 "
+            f"associations from the information the models were given. Agreement between the two human raters was "
+            f"kappa {hr['Kappa']:.2f} (95% CI {hr['Kappa lo']:.2f} to {hr['Kappa hi']:.2f}; raw agreement "
+            f"{hr['Agreement']:.2f}). Against the second rater, model kappa was {_rng(ms['Kappa'])}.")
+        tab_r2 = pd.DataFrame({"Comparison": r2.index,
+                               "Cohen's kappa (95% CI)": [f"{r.Kappa:.2f} ({r['Kappa lo']:.2f} to {r['Kappa hi']:.2f})" for _, r in r2.iterrows()],
+                               "Agreement (95% CI)": [f"{r.Agreement:.2f} ({r['Agreement lo']:.2f} to {r['Agreement hi']:.2f})" for _, r in r2.iterrows()]})
+        add_df_table(doc, tab_r2, "Agreement with the second, blinded rater (95% bootstrap intervals over the 21 associations).")
     add_heading(doc, "3.4.1 Does a structured prompt help?", level=3)
     doc.add_paragraph(
         f"The original prompt was rerun as a control and reproduced the labels in Figure {f_conf} for at least "
@@ -1329,9 +1376,11 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
     add_limitations(doc, "4.1", SHARED_LIMITS + LLM_LIMITS + [
         "The evaluation set has 400 participants enriched for cases (100 with CHD), so intervals are wide and AUPRC "
         "and raw Brier scores do not carry over to the natural prevalence of about 4%.",
-        "The clinical prior and the 21 causal reference labels were written by one analyst, without a second rater, "
-        "so kappa values are imprecise and the reference labels are not validated. The age-only comparison in the "
-        "small-sample experiment was added after the main results were seen.",
+        ("The clinical prior was written by one analyst. The 21 causal reference labels were checked by a second, "
+         "blinded rater, but 21 items still give wide kappa intervals. " if cs["rater2"] is not None else
+         "The clinical prior and the 21 causal reference labels were written by one analyst; a blinded second rating "
+         "is not yet available, so the reference labels are not validated, and 21 items give wide kappa intervals. ")
+        + "The age-only comparison in the small-sample experiment was added after the main results were seen.",
         "Claims were extracted from every explanation by Phi-4-mini-instruct, which is also one of the four models "
         "tested, so its own explanations may be scored more favourably. A second extractor or human scoring of a "
         "sample would test this."])
