@@ -1180,6 +1180,23 @@ def parse_json(text, key=None):
     return found or {}
 
 
+def parse_claims(text):
+    """Every {"variable", "direction"} object in an extractor's answer, in order.
+
+    Reads the requested {"claims": [...]} as well as a bare list, a single object, or a list cut off at the token
+    limit. Requiring the outer "claims" key discarded valid lists and scored those explanations as having no claims.
+    """
+    found = []
+    for m in re.finditer(r"\{[^{}]*\}", strip_thinking(text)):
+        try:
+            obj = json.loads(m.group(0))
+        except json.JSONDecodeError:
+            continue
+        if "variable" in obj:
+            found.append(obj)
+    return found
+
+
 def fmt_value(v):
     """Format a numeric or categorical feature value into a clean, human-readable string for LLM prompts."""
     if isinstance(v, str):
@@ -1621,7 +1638,7 @@ if LLM_AVAILABLE:
                 for cond, narratives in conds.items():
                     resp = ext.generate([extract_prompt(t) for t in narratives], EXTRACT_SYSTEM, 400,
                                         desc=f"D claims from {name} ({cond})")
-                    LLM_CLAIMS[name][cond] = [parse_json(t, "claims").get("claims", []) for t in resp]
+                    LLM_CLAIMS[name][cond] = [parse_claims(t) for t in resp]
         finally:
             ext.close()
     print("Models completed:", list(LLM_PRED))

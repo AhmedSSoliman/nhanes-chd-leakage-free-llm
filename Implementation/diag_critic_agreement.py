@@ -34,7 +34,8 @@ FORM, RETURNED = RATER / "critic_second_rater_form.xlsx", RATER / "critic_second
 
 # Load the pipeline's settings and data dictionary (Cells 3 and 5 only: config, seed, variable labels).
 scratch = Path(os.getenv("TMPDIR", "/tmp")) / "chd_diag_out"
-code = re.sub(r'"out_dir": "[^"]+"', f'"out_dir": "{scratch}"', PIPE.read_text())
+code, n_sub = re.subn(r'"out_dir": [^\n]+', f'"out_dir": "{scratch}",', PIPE.read_text())
+assert n_sub == 1, "out_dir not redirected: this script must never write to outputs_v7/tables or figures"
 code = code.replace('CHD_LLM_ENGINE", "hf"', 'CHD_LLM_ENGINE", "none"')
 os.environ["CHD_LLM_ENGINE"] = "none"
 cells = re.split(r'(?=^# %% \[Cell \d+\])', code, flags=re.M)

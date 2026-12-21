@@ -24,7 +24,8 @@ SHOTS = [0, 8, 16, 32]
 
 src = PIPE.read_text()
 scratch = Path(os.getenv("TMPDIR", "/tmp")) / "chd_diag_out"
-code = re.sub(r'"out_dir": "[^"]+"', f'"out_dir": "{scratch}"', src)
+code, n_sub = re.subn(r'"out_dir": [^\n]+', f'"out_dir": "{scratch}",', src)
+assert n_sub == 1, "out_dir not redirected: this script must never write to outputs_v7/tables or figures"
 code = code.replace('CHD_LLM_ENGINE", "hf"', 'CHD_LLM_ENGINE", "none"')
 cells = re.split(r'(?=^# %% \[Cell \d+\])', code, flags=re.M)
 keep = [c for c in cells if not c.startswith("# %%") or re.match(r"# %% \[Cell (3|5|30|32|33)\]", c)]

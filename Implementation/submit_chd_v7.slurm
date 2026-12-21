@@ -34,7 +34,7 @@ cd "${SLURM_SUBMIT_DIR:-.}"
 [ -f run_chd_v7.py ] || { echo "Submit this job from the CHD Implementation folder" >&2; exit 1; }
 $ENV_PY -u run_chd_v7.py
 
-# Automatically rebuild all 6 Word (.docx) manuscripts with the latest verified outputs
+# Automatically rebuild both Word (.docx) manuscripts with the latest verified outputs
 $ENV_PY ../Manuscripts/build_all_manuscripts_v7.py
 
 echo "=== Finished CHD v7 Pipeline + Manuscripts at $(date) ==="
