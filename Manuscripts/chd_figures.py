@@ -94,7 +94,7 @@ def design_p2(model_names, eff, topk):
          dict(sz=6, color="334E68")),
         ("Age-adjusted associations with reverse-causation signatures | TreeSHAP attributions",
          dict(sz=6, color="334E68"))], fill="EBF3FA", line="1B5E99")
-    g.text(0, 0.8, width, 0.3, [(f"Four evaluation subsystems ({', '.join(model_names)})",
+    g.text(0, 0.8, width, 0.3, [(f"Four experiments ({', '.join(model_names)})",
                                  dict(sz=6.5, bold=True, color="102A43"))])
     subs = [("A. Prediction", ["serialized participant", "0, 8, 16, 32 shots", "verbalized and P(Yes)"],
              [f"LR, 100 rows: {lr.loc[100]:.3f}", f"LR, 1,000 rows: {lr.loc[1000]:.3f}"]),
@@ -227,9 +227,9 @@ def fig_associations():
     forest = bar_chart("A. Age-adjusted odds ratios (log scale; bars start at OR = 1)", lab,
                        [dict(name="OR (95% CI)", values=a["OR"].tolist(), err_lo=a["Lower"].tolist(),
                              err_hi=a["Upper"].tolist(), point_colours=cols)],
-                       "Odds ratio", horizontal=True, log=True, cross_at=1, fmt="0.0#", legend=False, gap=40,
+                       "Odds ratio", horizontal=True, value_range=(0.1, 100), log=True, cross_at=1, fmt="0.0#", legend=False, gap=40,
                        cat_font=600)
-    panels = [chart(forest, W1, min(7.4, max(3.2, 0.17 * len(a) + 1.0)), "Odds ratios")]
+    panels = [chart(forest, W1, min(8.4, max(3.2, 0.17 * len(a) + 1.0)), "Odds ratios")]
     band = fd("fig08b_by_age_band.csv")
     for v, letter in [("Total-Cholesterol", "B"), ("X60-sec-pulse", "C")]:
         x = band[band["Variable"] == v]

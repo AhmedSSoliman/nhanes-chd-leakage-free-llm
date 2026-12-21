@@ -38,6 +38,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from chd_wordcharts import Charts  # noqa: E402
 import chd_figures as F  # noqa: E402
+from figure_images import save_both  # noqa: E402
 
 BASE = Path(__file__).resolve().parents[1]   # the CHD project folder
 OUT_V7 = BASE / "Outputs-Tables-Figures-Models" / "outputs_v7"
@@ -186,8 +187,8 @@ def _bullets(doc: Document, items: list) -> None:
 
 
 def finish(doc: Document, out: Path, overview: dict) -> Path:
-    """Write the front section (overview + copies of all display items), move it under the title, save, and
-    replace figure markers with native charts and shapes."""
+    """Write the front section (overview + copies of all display items), move it under the title, and save
+    two files: figures as images (out) and figures as editable Word charts (editable_figures/)."""
     st = doc._chd
     body = doc.element.body
     n_before = len(body)              # body ends with sectPr; new content is inserted just before it
@@ -206,8 +207,7 @@ def finish(doc: Document, out: Path, overview: dict) -> Path:
     doc.add_paragraph(
         f"Copies of every display item ({st.n_tab} table{'s' if st.n_tab != 1 else ''}, "
         f"{st.n_fig} figure{'s' if st.n_fig != 1 else ''}), grouped by the section in which they appear. "
-        "Numbers match the main text. Charts are native Word charts (right-click, Edit Data) and diagrams are "
-        "editable shapes.")
+        "Numbers match the main text.")
     for group in ["Methodology", "Results", "Discussion"]:
         its = [it for it in st.items if it[0] == group]
         if not its:
@@ -230,9 +230,7 @@ def finish(doc: Document, out: Path, overview: dict) -> Path:
     for el in new:
         marker._p.addprevious(el)
     marker._p.getparent().remove(marker._p)
-    doc.save(str(out))
-    st.charts.write(out)
-    return out
+    return save_both(doc, st.charts, out)
 
 
 def init_doc(title: str, subtitle: str, authors: str = "Ahmed Soliman et al.") -> Document:
@@ -839,6 +837,9 @@ def critic_text(cs) -> str:
             f"labels, which come from one analyst.")
 
 
+P1_TITLE = ("Resampling Before the Train-Test Split Inflates Coronary Heart Disease Detection in NHANES: "
+            "A Leakage Audit, Calibration, and Reverse-Causation Study")
+
 # Reference list of Paper 1. Details were checked against PubMed or Crossref; the arXiv text of [dutta] was read for the
 # cohort numbers quoted in the paper.
 P1_REFS = {
@@ -910,8 +911,7 @@ class Citations:
 def build_paper1(df_bench, df_proto, df_imb, df_sub, df_temp, summary, df_assoc, df_port, df_ref) -> Path:
     """Build Paper 1: Leakage-Free Classical ML Benchmark (FL & Hardware as future work)."""
     doc = init_doc(
-        "Resampling Before the Train-Test Split Inflates Coronary Heart Disease Detection in NHANES: "
-        "A Leakage Audit, Calibration, and Reverse-Causation Study",
+        P1_TITLE,
         "Paper 1: Classical Machine Learning Baseline and Methodological Audit (v7)"
     )
     add_abstract(
@@ -1142,6 +1142,41 @@ def _next_table(doc: Document, ahead: int = 1) -> int:
     return doc._chd.n_tab + ahead
 
 
+# Reference list of Paper 2. Details were checked against arXiv or Crossref; preprints are cited as preprints.
+P2_REFS = {
+    "paper1": f"Soliman A, et al. {P1_TITLE}. Companion manuscript.",
+    "nhanes": P1_REFS["nhanes"],
+    "xgboost": P1_REFS["xgboost"],
+    "tabllm": "Hegselmann S, Buendia A, Lang H, Agrawal M, Jiang X, Sontag D. TabLLM: few-shot classification of tabular "
+              "data with large language models. arXiv:2210.10723. 2022.",
+    "llmselect": "Jeong DP, Lipton ZC, Ravikumar P. LLM-Select: feature selection with large language models. "
+                 "arXiv:2407.02694. 2024.",
+    "llmlasso": "Zhang E, Goto R, Sagan N, et al. LLM-Lasso: a robust framework for domain-informed feature selection and "
+                "regularization. arXiv:2502.10648. 2025.",
+    "kiciman": "K\u0131c\u0131man E, Ness R, Sharma A, Tan C. Causal reasoning and large language models: opening a new "
+               "frontier for causality. arXiv:2305.00050. 2023.",
+    "turpin": "Turpin M, Michael J, Perez E, Bowman SR. Language models don't always say what they think: unfaithful "
+              "explanations in chain-of-thought prompting. arXiv:2305.04388. 2023.",
+    "brown": "Brown TB, Mann B, Ryder N, et al. Language models are few-shot learners. arXiv:2005.14165. 2020.",
+    "zhao": "Zhao TZ, Wallace E, Feng S, Klein D, Singh S. Calibrate before use: improving few-shot performance of "
+            "language models. arXiv:2102.09690. 2021.",
+    "lu": "Lu Y, Bartolo M, Moore A, Riedel S, Stenetorp P. Fantastically ordered prompts and where to find them: "
+          "overcoming few-shot prompt order sensitivity. In: Proceedings of the 60th Annual Meeting of the Association for "
+          "Computational Linguistics; 2022:8086-8098. doi:10.18653/v1/2022.acl-long.556",
+    "phi": "Microsoft. Phi-4-Mini technical report: compact yet powerful multimodal language models via mixture-of-LoRAs. "
+           "arXiv:2503.01743. 2025.",
+    "llama": "Grattafiori A, Dubey A, Jauhri A, et al. The Llama 3 herd of models. arXiv:2407.21783. 2024.",
+    "medgemma": "Sellergren A, Kazemzadeh S, Jaroensri T, et al. MedGemma technical report. arXiv:2507.05201. 2025.",
+    "gemma": "Gemma Team. Gemma 3 technical report. arXiv:2503.19786. 2025.",
+    "lasso": "Tibshirani R. Regression shrinkage and selection via the lasso. J R Stat Soc Series B Stat Methodol. "
+             "1996;58(1):267-288. doi:10.1111/j.2517-6161.1996.tb02080.x",
+    "kappa": "Cohen J. A coefficient of agreement for nominal scales. Educ Psychol Meas. 1960;20(1):37-46. "
+             "doi:10.1177/001316446002000104",
+    "shap": "Lundberg SM, Erion G, Chen H, et al. From local explanations to global understanding with explainable AI for "
+            "trees. Nat Mach Intell. 2020;2(1):56-67. doi:10.1038/s42256-019-0138-9",
+}
+
+
 def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_topk, df_rank_all, df_biased,
                  df_critic_agg, df_critic_full, df_ref, df_faith, df_uni, ss, cs) -> Path:
     """Build Paper 2: the full evaluation of small open-weight LLMs on four tabular CHD tasks.
@@ -1189,8 +1224,7 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
     add_abstract(
         doc,
         f"Small open-weight language models are proposed as tabular clinical predictors, variable selectors, causal "
-        f"reviewers and explainers, but are rarely compared with leakage-free classical baselines on the same "
-        f"participants. We evaluated {len(model_names)} models ({models_str}) with deterministic local decoding on "
+        f"reviewers and explainers, but these uses are usually studied separately, on different data. We evaluated {len(model_names)} models ({models_str}) with deterministic local decoding on "
         f"NHANES coronary heart disease (CHD) data (37,079 adults, 48 predictors) in four experiments, each with a "
         f"classical reference: (A) prediction with 0 to 32 in-context examples, scored by stated probability and by "
         f"next-token P(Yes); (B) ranking of the 48 variables from names and units alone; (C) classification of 21 "
@@ -1210,17 +1244,37 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
         "Critique, Explanation Faithfulness, NHANES"
     )
 
+    cite = Citations(P2_REFS)
     # ---------------------------------------------------------------- 1. Introduction
     add_heading(doc, "1. Introduction", level=1)
     doc.add_paragraph(
         "Language models are increasingly suggested for four jobs in tabular clinical research: predicting an "
         "outcome from a record, choosing which variables to measure, judging whether an observed association is "
-        "causal, and explaining what a risk model does. Each claim is usually tested in isolation and seldom "
-        "against the simple methods it would replace. We test all four on one leakage-free dataset, with the same "
+        "causal, and explaining what a risk model does. These uses are usually studied separately, on different data and "
+        "often with larger models, so it is hard to see what a small, locally run model adds. We test all four on one leakage-free dataset, with the same "
         f"participants and the same four small open-weight models ({models_str}), and give every language-model "
         "result a classical counterpart: learning curves for prediction, data-driven and clinical rankings for "
         "variable selection, an analyst's labels for causal critique, and TreeSHAP attributions for explanations "
-        "(Figure 1). The leakage-free benchmark itself is reported in Paper 1.")
+        f"(Figure 1). The leakage-free benchmark itself is reported in Paper 1 {cite('paper1')}.")
+    add_heading(doc, "1.1 Related work", level=2)
+    doc.add_paragraph(
+        f"Prediction. TabLLM turned table rows into text and classified them with a language model, fine-tuned when labelled rows were used; it was competitive "
+        f"with gradient-boosted trees, especially when very few labelled rows were available {cite('tabllm')}. Examples "
+        f"placed in the prompt can improve a model without training {cite('brown')}, but the result can move between near "
+        f"chance and near the best reported accuracy with the choice and order of the examples {cite('zhao', 'lu')}.")
+    doc.add_paragraph(
+        f"Variable selection. LLM-Select asked language models to score variables from their names and a task "
+        f"description, and reported performance competitive with LASSO without access to training data "
+        f"{cite('llmselect')}. LLM-Lasso used language-model scores to set the LASSO penalty of each variable and "
+        f"outperformed standard LASSO in biomedical case studies {cite('llmlasso')}.")
+    doc.add_paragraph(
+        f"Causal judgment and explanation. Large models have performed well on benchmarks of causal reasoning, with "
+        f"unpredictable failures {cite('kiciman')}. Explanations that models give of their own answers can be plausible "
+        f"but misleading {cite('turpin')}. Our explanation task is different: the model explains the prediction of "
+        f"another model, whose attributions are known, so each claim can be checked.")
+    doc.add_paragraph(
+        "This study adds a comparison of all four uses in one clinical dataset, with small models that run locally, and "
+        "with two references that such studies can omit: a single strong predictor (age) and an analyst's prior.")
     add_native_figure(doc, lambda: F.design_p2(model_names, df_eff, df_topk),
                       "The four experiments and their classical references.")
 
@@ -1228,7 +1282,11 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
     add_heading(doc, "2. Methods", level=1)
     add_heading(doc, "2.1 Data, split and models", level=2)
     doc.add_paragraph(
-        "The cohort, cleaning and 80/20 stratified split are those of Paper 1. All language-model experiments use one "
+        "The data come from the National Health and Nutrition Examination Survey (NHANES) "
+        f"{cite('nhanes')}. The cohort, cleaning and 80/20 stratified split are those of Paper 1 {cite('paper1')}. We "
+        f"evaluated Phi-4-mini-instruct {cite('phi')}, Llama-3.2-3B-Instruct, a small model of the Llama 3 family "
+        f"{cite('llama')}, MedGemma-4B-IT {cite('medgemma')} and Gemma-3-4B-IT {cite('gemma')}. "
+        "All language-model experiments use one "
         "evaluation set of 400 test participants (100 with CHD, 300 without), so every model and every classical "
         "reference is scored on the same people. The models ran locally with greedy decoding, and every response was "
         "cached, so reruns reproduce the same answers.")
@@ -1237,15 +1295,17 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
         "Each participant's 48 predictors are written as a short clinical record with units. For each model we used "
         "k = 0, 8, 16 or 32 balanced in-context examples from the training split and read two scores: the "
         "probability the model writes, and the next-token ratio P(Yes) = p('Yes') / (p('Yes') + p('No')). The "
-        "reference is the learning curve of L2 logistic regression and XGBoost trained on 100 to 10,000 rows (mean "
+        f"reference is the learning curve of L2 logistic regression and XGBoost {cite('xgboost')} trained on 100 to 10,000 rows (mean "
         "of five subsamples), plus logistic regression on age alone. A stacking test asks whether the best "
         "language-model score adds to full-data XGBoost.")
     add_native_figure(doc, F.design_p3, "Experiment A: evaluation set, prompts, scoring, classical anchoring and diagnostics.")
     add_heading(doc, "2.3 Experiment B: variable selection", level=2)
     doc.add_paragraph(
         "Each model scored the importance of every predictor for CHD from its label and unit alone, one prompt per "
-        "variable, without seeing any records. Logistic regression and XGBoost were trained on the top k variables "
-        "(k = 2 to 20) of each ranking and compared with LASSO, gradient boosting importance, univariate AUROC, mutual "
+        f"variable, without seeing any records, as in LLM-Select {cite('llmselect')}. "
+        "Logistic regression and XGBoost were trained on the top k variables "
+        f"(k = 2 to 20) of each ranking and compared with LASSO {cite('lasso')}, "
+        "gradient boosting importance, univariate AUROC, mutual "
         "information, an analyst's clinical prior and random orderings.")
     doc.add_paragraph(
         f"Because a ranking that needs no data should matter most when data are scarce, we also drew {ss['draws']} "
@@ -1254,7 +1314,8 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
         "rankings were refitted on each sample (ties among zero LASSO coefficients broken at random), while the "
         "language-model and clinical rankings stayed fixed. Logistic regression was trained on the top 4, 6 or 10 "
         "variables of each ranking and scored on the full test split. Three models on all 48 variables were added, "
-        "including a LASSO whose penalty on each variable is lowered according to the mean language-model rank. "
+        "including a LASSO whose penalty on each variable is lowered according to the mean language-model rank, an idea "
+        f"close to LLM-Lasso {cite('llmlasso')}. "
         "Sizes, rankings and measures were fixed before the run; the age-only model was added afterwards, because "
         "every ranking places age first or second, and is a post hoc comparison.")
     add_native_figure(doc, F.design_p4, "Experiment B: scoring predictors from names and units, rankings and top-k evaluation.")
@@ -1264,7 +1325,7 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
         "one of five categories: risk factor, reverse causation, confounded marker, detection bias or no meaningful "
         "association. An analyst labelled each association beforehand; the key test is whether models recognise the "
         "inverse associations of cholesterol, pulse and blood pressure as the result of treatment after diagnosis. "
-        "Agreement is measured with Cohen's kappa.")
+        f"Agreement is measured with Cohen's kappa {cite('kappa')}.")
     doc.add_paragraph(
         "Because a poor score could reflect a terse prompt, we ran two alternatives on the same items and models: "
         "fuller category definitions only, and a structured prompt with the same definitions, one worked example per "
@@ -1275,7 +1336,8 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
     add_native_figure(doc, F.design_p5, "Experiment C: observed associations, critique prompt, categories, reference labels and agreement.")
     add_heading(doc, "2.5 Experiment D: explanation faithfulness", level=2)
     doc.add_paragraph(
-        "For 40 stratified test participants we computed exact variable-level TreeSHAP attributions of the "
+        "For 40 stratified test participants we computed exact variable-level TreeSHAP attributions "
+        f"{cite('shap')} of the "
         "leakage-free XGBoost model. Each model wrote a short explanation of each participant's predicted risk twice: "
         "with the top SHAP attributions supplied (grounded) and with only the record and the risk (ungrounded). "
         "Phi-4-mini-instruct extracted every claim as a (variable, direction) pair, which was scored against TreeSHAP "
@@ -1530,11 +1592,12 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
         "were worth about a hundred labelled records and ranked participants less well than age alone. Next-token "
         "probabilities were the better way to read them, but adding examples to the prompt never helped and erased "
         f"the signal of {f['model']}; with one fixed example set it went below chance. Few-shot prompting is therefore "
-        "not a safe default, and each configuration, including the choice of examples, needs its own check against "
+        f"not a safe default, in line with earlier reports of unstable few-shot prompts {cite('zhao', 'lu')}, and each configuration, including the choice of examples, needs its own check against "
         "labelled data.")
     doc.add_paragraph(
         "Where the task rests on prior knowledge or on information handed to the model, results were better. Rankings "
-        "from variable names alone came close to LASSO and were more reliable than LASSO fitted on very few rows, but "
+        f"from variable names alone came close to LASSO, as LLM-Select reported for larger models {cite('llmselect')}, and "
+        "were more reliable than LASSO fitted on very few rows, but "
         "an analyst's list did equally well and age alone did better up to 250 rows, so the benefit is that of prior "
         "knowledge rather than of language models. Explanations were faithful mainly when the SHAP values were "
         "supplied, which makes grounding a requirement rather than an option. This held with a second claim extractor, but "
@@ -1557,6 +1620,7 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
         "Both claim extractors are language models, and one belongs to the same family as an evaluated model "
         "(Llama-3.2-3B-Instruct). The template explanations used to check them are simpler than the models' own prose, "
         "and no person has scored a sample of the extracted claims."])
+    cite.write(doc)
     return finish(doc, DOC_OUT / "Paper2_LLM_Evaluation_v7.docx",
                   overview_p2(model_names, df_pred, df_topk, df_critic_agg, df_faith, df_uni, df_eff, ss, cs))
 

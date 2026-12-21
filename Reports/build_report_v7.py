@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Build the CHD v7 project report (Word) from outputs_v7.
 
-Every number is read from outputs_v7/tables, outputs_v7/diagnostics and results_summary.json; charts are native
-Word charts (data editable in Word), built with the same helpers as the v7 manuscripts. Regenerate after each
+Every number is read from outputs_v7/tables, outputs_v7/diagnostics and results_summary.json; charts are saved
+as images, with an editable copy in editable_figures/, built with the same helpers as the v7 manuscripts. Regenerate after each
 pipeline run; do not edit the docx by hand.
 """
 import json
@@ -408,8 +408,7 @@ def main():
     # ------------------------------------------------------------------ save (no front section for the report)
     marker = next(p for p in doc.paragraphs if p.text == B.FRONT_MARKER)
     marker._p.getparent().remove(marker._p)
-    doc.save(str(DOCX))
-    st.charts.write(DOCX)
+    B.save_both(doc, st.charts, DOCX)
     print(DOCX)
 
 

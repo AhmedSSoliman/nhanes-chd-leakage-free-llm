@@ -12,7 +12,7 @@ papers and one project report. The longer description is in `README.docx`.
 | `Implementation/` | `run_chd_v7.py` (main pipeline) and `CHD_AllModels_v7.ipynb` (the same steps as a notebook); `diag_*.py` follow-up analyses; `submit_*.slurm` job scripts |
 | `Implementation/logs/` | Slurm logs (not in git) |
 | `Outputs-Tables-Figures-Models/outputs_v7/` | tables, figure data, figures, saved models, LLM response cache, `results_summary.json`, `diagnostics/` (not in git) |
-| `Manuscripts/` | `build_all_manuscripts_v7.py` builds the two papers (Paper 1: leakage audit and benchmark; Paper 2: the four language-model experiments) into `Manuscripts/v7/`; `chd_figures.py`, `chd_wordcharts.py` and `wordfig.py` draw native Word charts |
+| `Manuscripts/` | `build_all_manuscripts_v7.py` builds the two papers (Paper 1: leakage audit and benchmark; Paper 2: the four language-model experiments) into `Manuscripts/v7/`; `chd_figures.py`, `chd_wordcharts.py` and `wordfig.py` draw the figures; `figure_images.py` saves each paper with figures as images, plus a copy with editable Word charts in `v7/editable_figures/` |
 | `Reports/` | `build_report_v7.py` builds the v7 project report |
 | `archive/` | v6 papers, notebooks and outputs, older v7 output snapshots, and the separate Papers 3 to 6 from before they were merged into Paper 2 (not in git) |
 

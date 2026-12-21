@@ -7,6 +7,7 @@ the two chart forms the CHD figures need:
 Every chart carries its numbers in an embedded workbook, so Word's "Edit Data" opens and edits them.
 """
 import io
+import math
 import sys
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -146,6 +147,11 @@ def bar_chart(title, categories, series, value_title, horizontal=False, value_ra
     """series: list of dicts(name, values, colour=None, err_lo=None, err_hi=None (absolute bounds),
     point_colours=None (one colour per category)). Returns (chart xml, xlsx bytes)."""
     n = len(categories)
+    tops = [float(v) for s in series if s.get("err_hi") is not None for v in s["err_hi"] if _num(v) != ""]
+    if tops and value_range[1] is None and not log:      # an automatic axis ignores error bars and can cut them off
+        step = 10 ** math.floor(math.log10(max(tops)))
+        step = next(m * step for m in (0.2, 0.5, 1, 2) if max(tops) / (m * step) <= 8)
+        value_range = (value_range[0], round(math.ceil(max(tops) * 1.02 / step) * step, 10))
 
     def fill(ws):
         """Write the chart's series into the embedded worksheet, in the layout the chart XML refers to."""
