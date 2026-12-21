@@ -87,6 +87,7 @@ def main():
     ss = B.small_sample_facts(DIAG)
     s10 = ss["means10"]
     cs = B.critic_facts(DIAG)
+    of = B.outcome_facts()
 
     lr, xg = bench.loc["Logistic regression (L2)"], bench.loc["XGBoost"]
     orig, nm = proto.iloc[0], proto.iloc[1]
@@ -118,17 +119,18 @@ def main():
 
     # ------------------------------------------------------------------ opening and summary
     P(doc, f"On {s['n']:,} NHANES adults ({s['prevalence']:.2%} with CHD), routine variables detect prevalent CHD "
-           f"with an AUROC of {xg['AUROC']:.3f}, which holds on later survey cycles. The earlier "
-           f"{orig['Accuracy']:.0%} accuracy came from resampling before the split, and small open-weight LLMs add "
-           "no predictive value.")
+           f"with an AUROC of {xg['AUROC']:.3f}, and this holds on later survey cycles and under a broader definition of "
+           f"the outcome. The earlier {orig['Accuracy']:.0%} accuracy came from resampling before the split. Small "
+           "open-weight LLMs add no predictive value.")
     B.add_heading(doc, "Summary", 2)
     P(doc, f"The v7 run is complete for the classical analysis and for all four language models ({', '.join(models)}) "
-           f"in all four LLM experiments, including 32-shot prompts. Two follow-up diagnostics explain the "
-           f"{inv_model} few-shot result.")
+           f"in all four LLM experiments, including 32-shot prompts. Two follow-up diagnostics examine the "
+           f"{inv_model} few-shot result, and a further analysis tests whether the definition of CHD changes the "
+           "conclusions.")
     q = pd.DataFrame([
-        ["Was the earlier accuracy real?", "No. It came from NearMiss resampling before the split",
+        ["Was the earlier accuracy real?", "No; it came from NearMiss resampling before the split",
          f"Same resampling at natural prevalence: AUROC {nm['AUROC']:.3f}, precision {nm['Precision']:.3f}"],
-        ["How well do routine NHANES variables detect CHD?", "Well, but modestly",
+        ["How well do routine NHANES variables detect CHD?", "Good discrimination, modest precision",
          f"XGBoost AUROC {xg['AUROC']:.3f} ({ci(xg['AUROC 95% CI'])}), AUPRC {xg['AUPRC']:.3f}"],
         ["Is gradient boosting better than logistic regression?", "Not detectably",
          f"Paired difference {u.loc['XGBoost', 'Delta AUROC vs logistic']:+.3f} "
@@ -140,7 +142,10 @@ def main():
         ["Does the model hold on later cycles?", "Yes for ranking; the intercept drifts",
          f"AUROC {temp.loc['Logistic regression (L2)', 'AUROC']:.3f} (LR) and {temp.loc['XGBoost', 'AUROC']:.3f} "
          "(XGBoost) on 2011 to 2016"],
-        ["Are some predictors treatment effects?", "Yes",
+        ["Do the results depend on how CHD is defined?", "No; the main findings hold",
+         f"With heart attack and angina added ({of['broad']['cases']:,} cases): XGBoost AUROC "
+         f"{of['broad']['xgb']['AUROC']:.3f}, logistic regression {of['broad']['lr']['AUROC']:.3f}"],
+        ["Do some predictors reflect treatment?", "Probably; medication was not measured",
          f"Total cholesterol OR {a.loc['Total-Cholesterol', 'OR']:.2f} per SD; pulse "
          f"{a.loc['X60-sec-pulse', 'OR']:.2f}; systolic {a.loc['Systolic', 'OR']:.2f}"],
         ["Are small LLMs useful predictors?", "Worth about 100 labelled patients",
@@ -175,13 +180,23 @@ def main():
     B.add_heading(doc, "Data and cleaning", 2)
     t1 = t("01_table_one.csv")
     age = t1[t1["Variable"] == "Age"].iloc[0]
-    P(doc, f"The file pools nine NHANES cycles (1999 to 2016): {s['n']:,} adults, of whom {s['cases']:,} "
-           f"({s['prevalence']:.2%}) report a physician diagnosis of CHD. After cleaning, {len(s['predictors'])} "
-           "predictors remain. The outcome is prevalent, self-reported disease, so the task is detection of existing "
-           "CHD, not prediction of future events. Survey weights are not in the file.")
+    lab = of["lab"]
+    P(doc, f"The file pools nine NHANES cycles (1999 to 2016) and holds {s['n']:,} adults, of whom {s['cases']:,} "
+           f"({s['prevalence']:.2%}) report that a doctor or other health professional has told them they had CHD "
+           f"(NHANES item MCQ160C). After cleaning, {len(s['predictors'])} predictors remain. Because the outcome is "
+           "prevalent, self-reported disease, the task is to detect existing CHD and the results do not predict future "
+           "events. Survey weights are not in the file.")
+    P(doc, f"We matched the file to the public CDC questionnaire and demographic files on the participant identifier. "
+           f"The CHD label, age and sex agreed for all {int(lab['participants']):,} participants. The nine cycles contain "
+           f"{int(lab['adults in NHANES']):,} adults aged 20 years or older, and the {int(lab['adults left out']):,} who are "
+           f"absent from the file were older on average ({lab['mean age, left out']:.1f} against "
+           f"{lab['mean age, study']:.1f} years) and reported CHD slightly more often "
+           f"({lab['CHD prevalence, left out']:.1%} against {lab['CHD prevalence, study']:.1%}). The sample is therefore not "
+           "fully representative of the survey.")
     B.add_native_figure(doc, lambda: F.design_p1(s), "Study design.")
-    P(doc, f"Cases were older (median {float(age.iloc[3].split(' ')[0]):.0f} vs {float(age.iloc[2].split(' ')[0]):.0f} years). The "
-           "largest standardized differences between cases and controls:")
+    P(doc, f"Cases were older than controls, with a median age of {float(age.iloc[3].split(' ')[0]):.0f} against "
+           f"{float(age.iloc[2].split(' ')[0]):.0f} years. Table {st.n_tab + 1} lists the predictors with the largest "
+           "standardized differences.")
     t1s = t1.reindex(t1["SMD"].abs().sort_values(ascending=False).index).head(12).copy()
     t1s["SMD"] = t1s["SMD"].round(2)
     B.add_df_table(doc, t1s, "Predictors with the largest standardized mean differences (median [IQR] or %).",
@@ -194,8 +209,9 @@ def main():
     var = s["nearmiss_most_distorted"]["variable"]
     P(doc, f"NearMiss-2 applied to the full data kept controls with a median {var} of "
            f"{nmv.loc['NearMiss-2 controls', '50%']:.0f}, against {nmv.loc['All controls', '50%']:.0f} in all "
-           f"controls and {nmv.loc['Cases', '50%']:.0f} in cases, so a nearly uninformative enzyme looked like a "
-           "strong predictor.")
+           f"controls and {nmv.loc['Cases', '50%']:.0f} in cases. A nearly uninformative enzyme therefore looked like a "
+           f"strong predictor. When the same resampling was confined to the training data, AUROC fell from "
+           f"{orig['AUROC']:.3f} to {nm['AUROC']:.3f}.")
     B.add_native_figure(doc, lambda: F.fig_nearmiss(s), f"{var} by group (A) and the correlations most distorted by "
                                                        "resampling (B).")
     pr = proto.reset_index().rename(columns={proto.index.name or "index": "Protocol"})
@@ -206,45 +222,52 @@ def main():
     B.add_heading(doc, "Leakage-free benchmark", 2)
     multi = bench.drop(index=[i for i in bench.index if i.startswith("Age only")])
     P(doc, f"Under stratified five-fold cross-validation with all preprocessing inside the folds, the multivariable "
-           f"models reached AUROC {rng(multi['AUROC'], '{:.3f}')}. Logistic regression matched XGBoost and was the "
-           f"best calibrated (slope {lr['Calibration slope']:.3f}, calibration-in-the-large "
-           f"{lr['Calibration-in-the-large']:+.3f}).")
+           f"models reached AUROC {rng(multi['AUROC'], '{:.3f}')}. Logistic regression came within "
+           f"{xg['AUROC'] - lr['AUROC']:.3f} of XGBoost and was better calibrated than it (slope "
+           f"{lr['Calibration slope']:.3f} against {xg['Calibration slope']:.3f}, calibration-in-the-large "
+           f"{lr['Calibration-in-the-large']:+.3f} against {xg['Calibration-in-the-large']:+.3f}).")
     bt = bench.reset_index().rename(columns={"index": "Model"})
     bt.columns = ["Model"] + list(bench.columns)
     B.add_df_table(doc, bt, "Out-of-fold benchmark with bootstrap 95% confidence intervals.")
     B.add_native_figure(doc, F.fig_roc_pr, "Out-of-fold ROC (A) and precision-recall (B) curves.")
     cls = uni[uni["Family"] != "Open-weight LLM"][["Model", "AUROC", "AUROC 95% CI", "Delta AUROC vs logistic",
                                                    "Delta 95% CI", "p (vs logistic)"]]
-    P(doc, "On the fixed set of 400 test participants (100 cases) used for the LLMs, paired bootstrap confirmed the "
-           "ranking:")
+    clear = cls[cls["p (vs logistic)"] < 0.05]["Model"].tolist()
+    assert clear == ["Multilayer perceptron", "Age only (logistic)"]
+    P(doc, f"Table {st.n_tab + 1} compares the classical models on the fixed set of 400 test participants (100 cases) used "
+           "for the LLMs. In a paired bootstrap, only the multilayer perceptron and the age-only model differed "
+           "detectably from logistic regression, and both had a lower AUROC.")
     B.add_df_table(doc, cls, "Classical models on the shared 400-participant set, against logistic regression.")
 
     # ------------------------------------------------------------------ imbalance, calibration
     B.add_heading(doc, "Class imbalance corrections", 2)
     none = imb[imb["Strategy"] == "None"]
     P(doc, "Applied inside the training folds, weighting and random undersampling left AUROC nearly unchanged but "
-           f"raised mean predicted risk from {none['Mean predicted risk'].mean():.1%} to "
+           f"raised mean predicted risk from {none['Mean predicted risk'].mean():.1%} to between "
            + rng(imb.loc[imb['Strategy'].isin(['Class weighting', 'Random undersampling (1:1)']),
-                         'Mean predicted risk'], '{:.0%}')
-           + ". NearMiss-2 cut AUROC to near chance even inside the folds.")
+                         'Mean predicted risk'], '{:.0%}').replace(" to ", " and ")
+           + ". NearMiss-2 reduced AUROC to "
+           + rng(imb.loc[imb['Strategy'].str.startswith('NearMiss'), 'AUROC'], '{:.3f}')
+           + ", close to chance, even inside the folds.")
     B.add_df_table(doc, imb.drop(columns=["Observed prevalence"]), "Imbalance strategies (out-of-fold).")
     B.add_heading(doc, "Calibration and clinical utility", 2)
-    P(doc, "Reliability by decile of predicted risk and decision-curve net benefit for the leading models:")
+    P(doc, f"Figure {st.n_fig + 1} shows reliability by decile of predicted risk and the net benefit of the leading "
+           "models in decision curves.")
     B.add_native_figure(doc, F.fig_calibration_dca, "Reliability diagram (A) and decision curves (B).")
 
     # ------------------------------------------------------------------ temporal, subgroups
     B.add_heading(doc, "Temporal validation", 2)
     tl = temp.loc["Logistic regression (L2)"]
     P(doc, f"Trained on 1999 to 2010 ({int(tl['Train n']):,} participants) and tested on 2011 to 2016 "
-           f"({int(tl['Test n']):,}), both models kept their discrimination. Calibration-in-the-large of about "
-           f"{tl['Calibration-in-the-large']:.2f} means both over-predict in the later cycles; an intercept update "
-           "on recent data would fix this.")
+           f"({int(tl['Test n']):,}), both models kept their discrimination. Calibration-in-the-large was about "
+           f"{tl['Calibration-in-the-large']:.2f}, which means that both over-predict in the later cycles. An intercept "
+           "update on recent data could correct this but was not tested.")
     B.add_df_table(doc, temp.reset_index(), "Temporal validation.")
     B.add_native_figure(doc, F.fig_temporal, "Prevalence by cycle (A); calibration on the later cycles (B).")
     B.add_heading(doc, "Subgroup performance", 2)
     xs = sub[sub["Model"] == "XGBoost"]
-    P(doc, "Discrimination drops inside strata that remove the age signal (65 and over, diabetes) and follows an "
-           f"income gradient. XGBoost observed/expected ratios range {rng(xs['O/E'])}.")
+    P(doc, "Discrimination is lower inside strata that reduce the age signal (65 and over, diabetes) and rises with "
+           f"income. XGBoost observed/expected ratios range from {rng(xs['O/E'])}.")
     sb = sub.copy()
     sb["AUROC (95% CI)"] = sb.apply(lambda r: f"{r['AUROC']:.3f} ({r['AUROC lo']:.3f} to {r['AUROC hi']:.3f})", axis=1)
     sb["Prevalence"] = sb["Prevalence"].map("{:.1%}".format)
@@ -257,16 +280,47 @@ def main():
     inv_a = a.loc[[v for v in rev if v in a.index]]
     inv_a = inv_a[(inv_a["Upper"] < 1) & (inv_a["Contrast"] == "per SD")].sort_values("OR")
     P(doc, "After age adjustment, known risk factors point the expected way, but several measures are lower in "
-           "cases. Those the analyst labelled reverse causation, because treatment after diagnosis lowers them, are "
-           + "; ".join(f"{nice(v)} OR {r['OR']:.2f} ({r['Lower']:.2f} to {r['Upper']:.2f})" for v, r in inv_a.iterrows())
-           + " per SD.")
+           "cases. The analyst labelled three of them reverse causation, because treatment after diagnosis lowers them. "
+           "Per SD, the odds ratios are "
+           + ", ".join(f"{r['OR']:.2f} ({r['Lower']:.2f} to {r['Upper']:.2f}) for {nice(v)}" for v, r in inv_a.iterrows())
+           + ".")
+    assert len(inv_a) == 3
     B.add_native_figure(doc, F.fig_associations, "Age-adjusted odds ratios (A); cholesterol (B) and pulse (C) by age "
                                                  "band.")
     sh = pd.read_csv(OUT / "figure_data" / "fig11_shap_importance.csv")
     P(doc, "After age, XGBoost relies most on " + ", ".join(nice(v) for v in sh["Feature"].iloc[1:5]) + " and "
            + nice(sh["Feature"].iloc[5]) + ". Lower cholesterol and "
-           "pulse raise its predicted risk: the model uses treatment as evidence of disease.")
+           "pulse raise its predicted risk, which suggests that the model reads signs of treatment as evidence of "
+           "disease. Medication use is not in the file, so this could not be tested.")
     B.add_native_figure(doc, F.fig_shap, "Mean absolute SHAP value for XGBoost on test participants.")
+
+    # ------------------------------------------------------------------ outcome definition
+    B.add_heading(doc, "Sensitivity to the outcome definition", 2)
+    b, sc, mn = of["broad"], of["strict"], of["chd"]
+    either, n0 = int(lab["controls with either"]), int(lab["participants"] - lab["cases"])
+    orb = lambda v: "{:.2f} ({:.2f} to {:.2f})".format(*(of["assoc"].loc[(v, "per SD"), f"{c} broad"]
+                                                       for c in ("OR", "Lower", "Upper")))
+    assert b["xgb"]["AUROC"] < mn["xgb"]["AUROC"] < sc["xgb"]["AUROC"] and sc["fixed"] < 0.5
+    assert all(of["assoc"].loc[(v, "per SD"), "OR broad"] > of["assoc"].loc[(v, "per SD"), "OR chd"]
+               for v in ("Total-Cholesterol", "Systolic", "X60-sec-pulse"))
+    P(doc, f"NHANES asks about heart attack and angina separately from CHD, and {either:,} of the {n0:,} participants without "
+           f"reported CHD ({either / n0:.1%}) reported one or both ({int(lab['controls with heart attack']):,} heart attack, "
+           f"{int(lab['controls with angina']):,} angina). We therefore repeated the leakage audit, benchmark, association "
+           "analysis and temporal validation with two other definitions. The broader one also counts heart attack or "
+           "angina as a case. The stricter one keeps the original cases and removes the controls who reported either "
+           "condition.")
+    P(doc, f"The main findings held under both definitions (Table {st.n_tab + 1}). With the broader outcome "
+           f"({b['cases']:,} cases), AUROC was {b['xgb']['AUROC']:.3f} for XGBoost and {b['lr']['AUROC']:.3f} for logistic "
+           f"regression, slightly lower than in the main analysis. With the stricter controls it rose to "
+           f"{sc['xgb']['AUROC']:.3f} and {sc['lr']['AUROC']:.3f}. Resampling before the split inflated performance in every "
+           f"case. Once NearMiss-2 was confined to the training data, AUROC fell from {b['leaky']:.3f} to {b['fixed']:.3f} with "
+           f"the broader outcome and from {sc['leaky']:.3f} to {sc['fixed']:.3f}, below chance, with the stricter controls.")
+    P(doc, f"The inverse associations also remained with the broader outcome, although they were weaker. Per SD, the odds "
+           f"ratios were {orb('Total-Cholesterol')} for total cholesterol, {orb('X60-sec-pulse')} for resting pulse and "
+           f"{orb('Systolic')} for systolic pressure.")
+    B.add_df_table(doc, B.outcome_table(of), "Main results under three outcome definitions. The two resampling columns refer "
+                                            "to the random forest of the leakage audit and do not depend on the model named "
+                                            "in the row.")
 
     # ------------------------------------------------------------------ sample size and LLM A
     B.add_heading(doc, "LLM Experiment A: prediction and sample efficiency", 2)
@@ -277,8 +331,10 @@ def main():
     mt = pd.DataFrame([{"Model": m["name"], "Parameters (B)": m["params_b"], "Checkpoint": m["hf_id"],
                         "Revision": m["revision_sha"][:7], "Precision": m["precision_used"]}
                        for m in manifest["models"]])
-    P(doc, f"Four open-weight models ran locally with Hugging Face transformers on one GPU, greedy decoding, shots "
-           f"{', '.join(map(str, manifest['few_shot_k']))}, and a response cache:")
+    shots = [str(k) for k in manifest["few_shot_k"]]
+    P(doc, f"Table {st.n_tab + 1} lists the four open-weight models. They ran locally with Hugging Face transformers on one "
+           f"GPU, with greedy decoding, {', '.join(shots[:-1])} or {shots[-1]} in-context examples (shots), and a response "
+           "cache.")
     B.add_df_table(doc, mt, "Language models.")
     B.add_native_figure(doc, lambda: F.design_p2(models, eff, topk), "The four LLM experiments and their classical "
                                                                     "references.")
@@ -292,12 +348,12 @@ def main():
     B.add_heading(doc, f"Few-shot loss of the {inv_model} signal", 3)
     P(doc, f"With one fixed example set, {inv_model}'s P(Yes) AUROC fell from {inv.loc[0]:.3f} at 0 shots to "
            f"{inv.loc[shots_max]:.3f} at {shots_max} shots, and its score turned against age. Two GPU diagnostics "
-           "followed. First, the model keeps a large share of next-token probability on Yes and No (median "
+           "followed. In the first, the model kept a large share of next-token probability on Yes and No (median "
            f"{rng(m_inv['mass median'])} against {rng(m_oth['mass median'])} for the comparison model), so the "
-           "result is not a scoring artifact. Second, with a different example set for each participant, AUROC was "
-           f"{rng(rs_inv['AUROC (per-participant sets)'], '{:.3f}')} (age correlation about "
-           f"{rs_inv['rho age (per-participant sets)'].mean():+.2f}): the examples erase the signal, and the fixed "
-           f"set pushed it below chance. The other models moved by at most {shift:.3f} AUROC.")
+           "result is unlikely to be a scoring artifact. In the second, each participant received a different example set, "
+           f"and AUROC was {rng(rs_inv['AUROC (per-participant sets)'], '{:.3f}')} (age correlation about "
+           f"{rs_inv['rho age (per-participant sets)'].mean():+.2f}). The examples therefore erase the signal, and the "
+           f"fixed set pushed it below chance. The other models moved by at most {shift:.3f} AUROC.")
     rst = rs[["Model", "Shots", "AUROC (fixed set)", "AUROC (per-participant sets)", "95% CI", "rho age (fixed set)",
               "rho age (per-participant sets)"]]
     B.add_df_table(doc, rst, "Fixed versus per-participant example sets.", max_rows=len(rst))
@@ -310,7 +366,7 @@ def main():
     # ------------------------------------------------------------------ LLM B
     B.add_heading(doc, "LLM Experiment B: variable selection", 2)
     P(doc, "Ranking variables from their names and units alone, the language models came close to data-driven "
-           f"selection: with 10 variables, logistic regression reached {rng(lr_tk.loc[llm_rows, '10'], '{:.3f}')} "
+           f"selection. With 10 variables, logistic regression reached {rng(lr_tk.loc[llm_rows, '10'], '{:.3f}')} "
            f"on the LLM rankings, against {lr_tk.loc['LASSO', '10']:.3f} for LASSO and "
            f"{lr_tk.loc['Random (mean of 5)', '10']:.3f} for random orderings.")
     B.add_native_figure(doc, lambda: F.fig_topk(topk), "Test AUROC by number of selected variables.")
@@ -318,8 +374,8 @@ def main():
     B.add_df_table(doc, tkt, "Top-k AUROC by ranking.", max_rows=len(tkt))
     bz = biased.reset_index().rename(columns={"index": "Variable"})
     bz.columns = ["Variable"] + list(biased.columns)
-    P(doc, "Rank (out of 48) given to variables whose importance comes from bias, treatment or the old resampling "
-           "artifact:")
+    P(doc, f"Table {st.n_tab + 1} gives the rank (out of 48) of variables whose importance comes from bias, treatment or "
+           "the old resampling artifact.")
     B.add_df_table(doc, bz, "Ranks of known trap variables.")
     B.add_table_figure(doc, lambda d: B.shaded_matrix(d, F.rank_agreement(rank_all), -1, 1),
                        "Spearman agreement between rankings.")
@@ -338,8 +394,8 @@ def main():
     # ------------------------------------------------------------------ LLM C
     B.add_heading(doc, "LLM Experiment C: causal critique", 2)
     P(doc, f"With the original prompt, no model separated the five categories (Cohen's kappa {rng(crit[KAPPA])}). "
-           f"Reverse-causation items correctly flagged, out of {n_rev}: "
-           + ", ".join(f"{m} {k}" for m, k in rc_hits.items()) + ".")
+           f"Of the {n_rev} reverse-causation items, the number correctly flagged was "
+           + ", ".join(f"{k} for {m}" for m, k in rc_hits.items()) + ".")
     ct = crit.reset_index().rename(columns={"index": "Model"})
     ct.columns = ["Model"] + list(crit.columns)
     B.add_df_table(doc, ct, "Agreement with the reference labels.")
@@ -382,8 +438,8 @@ def main():
     P(doc, "Every classical model and both stacked ensembles are saved as complete pipelines with model cards in "
            "outputs_v7/models, and each reloads and reproduces its predictions exactly. The LLMs are not trained "
            "here, so llm_manifest.json records their checkpoints, revisions, precision and prompts. The linear "
-           "models are also exported as constants (JSON and a C header); recomputed from the constants alone, the "
-           "predictions match the pipeline and single precision costs no discrimination:")
+           "models are also exported as constants (JSON and a C header). Predictions recomputed from the constants alone "
+           f"match the pipeline, and single precision costs no discrimination (Table {st.n_tab + 1}).")
     pe = port.copy()
     for c in [c for c in pe.columns if c.startswith("Max")]:
         pe[c] = pe[c].map("{:.1e}".format)
@@ -392,18 +448,22 @@ def main():
 
     # ------------------------------------------------------------------ status
     B.add_heading(doc, "Run status, open items and next steps", 2)
-    P(doc, "v7 ran as a Slurm job on HiPerGator (Implementation/submit_chd_v7.slurm), which also rebuilds the six "
-           "manuscripts in Manuscripts/v7. All four LLMs completed every experiment, including the 32-shot prompts "
-           "that ran out of memory in v6.")
+    P(doc, "The v7 pipeline ran as a Slurm job on HiPerGator (Implementation/submit_chd_v7.slurm), which also rebuilds the "
+           "two manuscripts in Manuscripts/v7. All four LLMs completed every experiment, including the 32-shot prompts "
+           "that ran out of memory in v6. The outcome-definition analysis ran as a separate job "
+           "(Implementation/submit_diag_broader_outcome.slurm), and its first run, with the original outcome, reproduced "
+           "the published tables.")
     status = pd.DataFrame([
         ["Hardware measurements", "Pending", "Future work", "Authors to add"],
         ["Survey weights", "Not used", "Not in the source file", "Weighted analysis needs the NHANES design variables"],
+        *([["Second rating of the causal labels", "Pending", "Labels come from one analyst",
+            "A clinician completes the blinded form"]] if cs["rater2"] is None else []),
     ], columns=["Item", "Status", "Cause", "Next step"])
     B.add_df_table(doc, status, "Open items.")
-    P(doc, f"The outputs behind this report are in Outputs-Tables-Figures-Models/outputs_v7: "
+    P(doc, f"The outputs behind this report are in Outputs-Tables-Figures-Models/outputs_v7. They comprise "
            f"{len(list(TAB.glob('*.csv')))} tables, {len(list((OUT / 'figure_data').glob('*.csv')))} figure-data "
-           f"files, {len(list(DIAG.glob('*.csv')))} diagnostic files, saved models and portable exports, and the LLM "
-           "response cache.")
+           f"files, {len(list(DIAG.glob('*.csv')))} diagnostic files, a folder for the outcome-definition analysis "
+           "(diagnostics/broader_outcome), saved models and portable exports, and the LLM response cache.")
 
     # ------------------------------------------------------------------ save (no front section for the report)
     marker = next(p for p in doc.paragraphs if p.text == B.FRONT_MARKER)

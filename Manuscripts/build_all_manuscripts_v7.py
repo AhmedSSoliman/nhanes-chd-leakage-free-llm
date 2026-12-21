@@ -661,6 +661,19 @@ def outcome_facts() -> dict:
     return out
 
 
+def outcome_table(of: dict) -> pd.DataFrame:
+    """Main results under the three outcome definitions, shared by Paper 1 and the project report."""
+    names = {"chd": "CHD (main analysis)", "broad": "CHD, heart attack or angina",
+             "strict": "CHD; controls without heart attack or angina"}
+    return pd.DataFrame([{"Outcome definition": names[k], "n": f"{of[k]['n']:,}", "Cases": f"{of[k]['cases']:,}",
+                          "AUROC, resampled before split": f"{of[k]['leaky']:.3f}",
+                          "AUROC, NearMiss-2 in training data only": f"{of[k]['fixed']:.3f}",
+                          "Model": lab_, "AUROC (95% CI)": f"{r['AUROC']:.3f} ({r['AUROC 95% CI'].replace('-', ' to ')})",
+                          "Calibration slope": f"{r['Calibration slope']:.3f}",
+                          "AUROC, later cycles": f"{r['Temporal AUROC']:.3f}"}
+                         for k in names for lab_, r in (("XGBoost", of[k]["xgb"]), ("Logistic regression (L2)", of[k]["lr"]))])
+
+
 def shared_limits() -> list[str]:
     """Limitations that apply to both papers."""
     lab = outcome_facts()["lab"]
@@ -740,11 +753,11 @@ def small_sample_text(ss) -> str:
                        ss["diff"][(10, "Clinical prior")])
     assert (dl.loc[50:250, "mean"] > 0).all() and (da.loc[50:250, "mean"] < 0).all() and da.loc[1000, "mean"] > 0
     assert (dc["mean"].abs() < 0.01).all()
-    return (f"With few labelled rows, the language-model rankings were more reliable than LASSO: over {ss['draws']} "
+    return (f"With few labelled rows, the language-model rankings were more reliable than LASSO. Over {ss['draws']} "
             f"training samples at each size, their top-10 AUROC was higher by {_rng(dl.loc[50:250, 'mean'], '{:.3f}')} "
             f"at 50 to 250 rows than that of a LASSO ranking fitted on the same rows. This is not specific to language "
             f"models, since an analyst's clinical prior did equally well (mean differences within "
-            f"{dc['mean'].abs().max():.3f}). Nor does it make a multivariable model worthwhile at those sizes: age "
+            f"{dc['mean'].abs().max():.3f}). A multivariable model is also not worthwhile at those sizes. Age "
             f"alone, added as a post hoc comparison, reached {m10['Age only'].iloc[0]:.3f}, against "
             f"{_rng(m10.loc[50:250, 'Language models (mean of 4)'], '{:.3f}')} for the language-model rankings, which "
             f"passed it only from 1,000 rows.")
@@ -868,14 +881,14 @@ def critic_text(cs) -> str:
     other = next(m for m in cs["improved"] if m not in robust)
     ch = lambda m: (f"{m} ({sm.loc[(m, 'structured'), 'Change']:+.2f}, 95% CI "
                     f"{sm.loc[(m, 'structured'), 'Change lo']:+.2f} to {sm.loc[(m, 'structured'), 'Change hi']:+.2f})")
-    return (f"To test whether the prompt was to blame, we reran the critique with a structured prompt fixed in advance: "
-            f"category definitions, worked examples from other diseases, and reasoning before the label. Kappa became "
-            f"{_rng(cs['main'])}. The change excluded zero for {ch(robust[0])} and {ch(other)}, but not for the other two "
-            f"models. Listing the same categories in {n_ord} different orders showed how fragile this is: the gain held in "
-            f"every order only for {robust[0]}, which had started below chance, and in {len(cs['better'][other])} of "
-            f"{n_ord} orders for {other}. Each model gave the same label in all orders for only {cs['stable'].min()} to "
-            f"{cs['stable'].max()} of {cs['n']} associations. The prompt was written with knowledge of the reference "
-            f"labels, which come from one analyst.")
+    return (f"To test whether the prompt was to blame, we reran the critique with a structured prompt fixed in advance. It "
+            f"contained category definitions, worked examples from other diseases, and reasoning before the label. Kappa "
+            f"became {_rng(cs['main'])}. The interval for the change excluded zero for {ch(robust[0])} and {ch(other)}, but "
+            f"not for the other two models. Listing the same categories in {n_ord} different orders showed how fragile this "
+            f"is. The gain held in every order only for {robust[0]}, which had started below chance, and in "
+            f"{len(cs['better'][other])} of {n_ord} orders for {other}. Each model gave the same label in all orders for only "
+            f"{cs['stable'].min()} to {cs['stable'].max()} of {cs['n']} associations. The prompt was written with knowledge of "
+            f"the reference labels, which come from one analyst.")
 
 
 P1_TITLE = ("Resampling Before the Train-Test Split Inflates Coronary Heart Disease Detection in NHANES: "
@@ -1111,15 +1124,7 @@ def build_paper1(df_bench, df_proto, df_imb, df_sub, df_temp, summary, df_assoc,
         f"{b['leaky']:.3f} to {b['fixed']:.3f} with the broader outcome once NearMiss-2 was confined to the training data, "
         f"and from {st['leaky']:.3f} to {st['fixed']:.3f}, below chance, with the stricter controls."
     )
-    names = {"chd": "CHD (main analysis)", "broad": "CHD, heart attack or angina",
-             "strict": "CHD; controls without heart attack or angina"}
-    otab = pd.DataFrame([{"Outcome definition": names[k], "n": f"{of[k]['n']:,}", "Cases": f"{of[k]['cases']:,}",
-                          "AUROC, resampled before split": f"{of[k]['leaky']:.3f}",
-                          "AUROC, NearMiss-2 in training data only": f"{of[k]['fixed']:.3f}",
-                          "Model": lab_, "AUROC (95% CI)": f"{r['AUROC']:.3f} ({r['AUROC 95% CI'].replace('-', ' to ')})",
-                          "Calibration slope": f"{r['Calibration slope']:.3f}",
-                          "AUROC, later cycles": f"{r['Temporal AUROC']:.3f}"}
-                         for k in names for lab_, r in (("XGBoost", of[k]["xgb"]), ("Logistic regression (L2)", of[k]["lr"]))])
+    otab = outcome_table(of)
     add_df_table(doc, otab, "Sensitivity of the main results to the outcome definition. The two resampling columns refer to "
                             "the random forest of Table 1 and do not depend on the model named in the row.")
 
