@@ -512,48 +512,51 @@ def overview_p1(summary, df_proto, df_bench, df_temp, df_assoc, df_port, df_ref)
     inv = a.loc[[v for v in rc_vars if v in a.index]]
     inv = inv[(inv["Upper"] < 1) & (inv["Contrast"] == "per SD")].sort_values("OR")
     tl = temp.loc["Logistic regression (L2)"]
+    OF = outcome_facts()
     return {
         "brief": (
-            f"Some heart disease models are reported to be almost perfectly accurate. Balancing the classes before "
-            f"splitting the data can produce such results. We measure this in NHANES (AUROC {orig['AUROC']:.3f} with leakage, "
-            f"{nm['AUROC']:.3f} without) and set a leakage-free benchmark on {summary['n']:,} adults: {best} reaches "
-            f"AUROC {bench.loc[best, 'AUROC']:.3f} and a simple logistic regression {lr['AUROC']:.3f} with better "
-            f"calibration. Inverse associations for cholesterol and related measures likely reflect treatment after "
-            f"diagnosis, so these models detect existing disease rather than estimate causal risk."),
+            f"Some heart disease models are reported to be almost perfectly accurate, a result that can arise when the "
+            f"classes are balanced before the data are split. We measure this effect in NHANES, where AUROC is "
+            f"{orig['AUROC']:.3f} with leakage and {nm['AUROC']:.3f} without it, and we set a leakage-free benchmark on "
+            f"{summary['n']:,} adults. {best} reaches AUROC {bench.loc[best, 'AUROC']:.3f}; a simple logistic regression "
+            f"reaches {lr['AUROC']:.3f} with better calibration. Inverse associations for cholesterol and related measures "
+            f"likely reflect treatment after diagnosis, so these models detect existing disease and do not estimate "
+            f"causal risk."),
         "proposed": (
             f"We propose a leakage-free benchmark for detecting prevalent coronary heart disease (CHD) from routine "
             f"NHANES survey data ({summary['n']:,} adults, {summary['cases']:,} with CHD, {len(summary['predictors'])} "
-            f"predictors), together with an audit of how class balancing applied before the train-test split "
-            f"changes the evidence. Seven model families are compared under one set of folds, and the leading "
-            f"models are checked for calibration, clinical net benefit, subgroup behavior, reverse causation, "
-            f"and stability over later survey cycles."),
+            f"predictors). It is accompanied by an audit of how class balancing applied before the train-test split "
+            f"changes the evidence. Seven model families are compared under one set of folds. The leading models are "
+            f"then checked for calibration, clinical net benefit, subgroup behavior, reverse causation, and stability "
+            f"over later survey cycles."),
         "contributions": [
-            f"A quantified leakage audit: resampling before the split gives accuracy {orig['Accuracy']:.3f} and "
-            f"AUROC {orig['AUROC']:.3f}; applying NearMiss-2 to the training data only and testing at natural "
+            f"We quantify the leakage. Resampling before the split gives accuracy {orig['Accuracy']:.3f} and AUROC "
+            f"{orig['AUROC']:.3f}, whereas applying NearMiss-2 to the training data only and testing at natural "
             f"prevalence gives AUROC {nm['AUROC']:.3f} and precision {nm['Precision']:.3f}.",
-            f"A leakage-free five-fold benchmark with bootstrap confidence intervals: {best} AUROC "
-            f"{bench.loc[best, 'AUROC']:.3f} ({bench.loc[best, 'AUROC 95% CI']}), L2 logistic regression "
-            f"{lr['AUROC']:.3f} ({lr['AUROC 95% CI']}).",
-            f"Calibration and decision-curve analysis: logistic regression calibration slope "
-            f"{lr['Calibration slope']:.3f} and calibration-in-the-large {lr['Calibration-in-the-large']:+.3f}, "
-            f"against {xgb['Calibration slope']:.3f} and {xgb['Calibration-in-the-large']:+.3f} for XGBoost.",
-            "Age-adjusted inverse associations for variables that treatment after diagnosis lowers "
-            "(reverse causation): "
+            f"A leakage-free five-fold benchmark with bootstrap confidence intervals gives AUROC "
+            f"{bench.loc[best, 'AUROC']:.3f} ({bench.loc[best, 'AUROC 95% CI']}) for {best} and "
+            f"{lr['AUROC']:.3f} ({lr['AUROC 95% CI']}) for L2 logistic regression.",
+            f"Calibration and decision-curve analysis show a calibration slope of {lr['Calibration slope']:.3f} and "
+            f"calibration-in-the-large of {lr['Calibration-in-the-large']:+.3f} for logistic regression, against "
+            f"{xgb['Calibration slope']:.3f} and {xgb['Calibration-in-the-large']:+.3f} for XGBoost.",
+            "After age adjustment, variables that treatment lowers after diagnosis are inversely associated with CHD "
+            "(reverse causation), with "
             + ", ".join(f"{v} OR {r['OR']:.2f} ({r['Lower']:.2f}-{r['Upper']:.2f}) {r['Contrast']}"
                         for v, r in inv.iterrows()) + ".",
-            f"Temporal validation on later survey cycles: logistic regression AUROC {tl['AUROC']:.3f}, "
-            f"calibration slope {tl['Calibration slope']:.3f}.",
-            f"Portable exports of the linear models (C header and JSON) that reproduce the pipeline to within "
+            f"On later survey cycles, logistic regression keeps an AUROC of {tl['AUROC']:.3f} and a calibration slope "
+            f"of {tl['Calibration slope']:.3f}.",
+            f"The main findings hold when self-reported heart attack and angina are added to the outcome "
+            f"({OF['broad']['cases']:,} cases; XGBoost AUROC {OF['broad']['xgb']['AUROC']:.3f}).",
+            f"The linear models are exported in portable form (C header and JSON) and reproduce the pipeline to within "
             f"{df_port['Max |difference|, float64'].max():.1e} in double precision.",
         ],
         "interpretation": [
-            "The high accuracy reported after pre-split resampling is an artifact of the protocol, not of the "
-            "models: once the test data keep their natural prevalence, the same approach finds few true cases "
-            "among the participants it flags.",
-            f"Without leakage, a regularized logistic regression is within {bench.loc[best, 'AUROC'] - lr['AUROC']:.3f} "
-            f"AUROC of the best model and its calibration is closer to ideal, so a simple, portable model is a "
+            "The high accuracy reported after pre-split resampling is an artifact of the protocol. When the test data "
+            "keep their natural prevalence, the same approach finds few true cases among the participants it flags.",
+            f"Without leakage, a regularized logistic regression comes within {bench.loc[best, 'AUROC'] - lr['AUROC']:.3f} "
+            f"AUROC of the best model and its calibration is closer to ideal, which makes a simple, portable model a "
             f"reasonable choice. Inverse associations for cholesterol and related measures likely reflect treatment after "
-            f"diagnosis; the models detect existing disease and should not be read as estimates of causal risk.",
+            f"diagnosis. The models detect existing disease and should not be read as estimates of causal risk.",
         ],
     }
 
@@ -579,50 +582,51 @@ def overview_p2(model_names, df_pred, df_topk, df_critic, df_faith, df_uni, eff,
             f"We test four small open-weight language models on four tabular CHD tasks, each against a classical "
             f"reference. As predictors they come close to logistic regression trained on 100 rows (best AUROC "
             f"{best['AUROC']:.3f}) but fall short of age alone ({age_vs_llm()['age']:.3f}), and few-shot prompting "
-            f"can erase their signal. They do better where the task "
-            f"rests on prior knowledge or on information they are given: ranking variables without data (top-10 "
-            f"AUROC {_rng(llm10.values, '{:.3f}')} against {las10:.3f} for LASSO) and explaining a model from its "
-            f"SHAP values. With up to 250 labelled rows, however, age alone does better than their rankings. They are "
-            f"not reliable judges of causal structure (kappa {_rng(kappa)}, and {_rng(cs['main'])} with a structured "
+            f"can erase their signal. Results are better where the task rests on prior knowledge or on information "
+            f"supplied in the prompt. When ranking variables without data, the models reach a top-10 AUROC of "
+            f"{_rng(llm10.values, '{:.3f}')} against {las10:.3f} for LASSO, although with up to 250 labelled rows age "
+            f"alone does better than their rankings. They also explain a model well from its SHAP values. As judges of "
+            f"causal structure they are not reliable (kappa {_rng(kappa)}, and {_rng(cs['main'])} with a structured "
             f"prompt)."),
         "proposed": (
             f"We propose a baseline-anchored evaluation of small open-weight language models ({', '.join(model_names)}) "
-            "as tools for tabular clinical work on NHANES CHD data. Four experiments test prediction, variable "
-            "selection, causal critique and explanation faithfulness, and each is measured against a leakage-free "
+            "as tools for tabular clinical work on NHANES CHD data. Four experiments cover prediction, variable "
+            "selection, causal critique and explanation faithfulness. Each is measured against a leakage-free "
             "classical reference on the same participants."),
         "contributions": [
-            "A four-experiment framework in which every language-model result has a classical counterpart "
+            "The framework comprises four experiments in which every language-model result has a classical counterpart "
             "(learning curves, data-driven rankings, reference causal labels, TreeSHAP attributions).",
-            f"Prediction: the best configuration ({best['Model']}, "
+            f"In prediction, the best configuration ({best['Model']}, "
             f"{'next-token P(Yes)' if best['Mode'] == 'yes_no' else 'stated probability'}, {int(best['Shots'])} shots) reaches "
-            f"AUROC {best['AUROC']:.3f}, close to logistic regression trained on 100 labelled rows ({lr100:.3f}); "
-            f"the top model on the shared set is {uni.index[0]} ({uni['AUROC'].iloc[0]:.3f}), and no language-model "
+            f"AUROC {best['AUROC']:.3f}, close to logistic regression trained on 100 labelled rows ({lr100:.3f}). "
+            f"The top model on the shared set is {uni.index[0]} ({uni['AUROC'].iloc[0]:.3f}), and no language-model "
             f"configuration beats logistic regression on age alone ({age_vs_llm()['age']:.3f}).",
-            f"Few-shot prompting erased the signal of {inv['Model'].mode().iat[0]}: P(Yes) AUROC "
+            f"Few-shot prompting erased the signal of {inv['Model'].mode().iat[0]}. Its P(Yes) AUROC was "
             f"{rs['auc'].min():.3f} to {rs['auc'].max():.3f} with a different example set per participant, and as "
             f"low as {inv['AUROC'].min():.3f} with one fixed set.",
-            f"Variable selection from names and units alone: top-10 logistic regression AUROC "
+            f"In variable selection from names and units alone, top-10 logistic regression reached AUROC "
             f"{_rng(llm10.values, '{:.3f}')} for the language models against {las10:.3f} for LASSO. With 50 to 250 "
-            f"training rows: {_rng(ssm['Language models (mean of 4)'], '{:.3f}')} against "
+            f"training rows the values were {_rng(ssm['Language models (mean of 4)'], '{:.3f}')} against "
             f"{_rng(ssm['LASSO'], '{:.3f}')} for LASSO, {_rng(ssm['Clinical prior'], '{:.3f}')} for a clinical prior "
             f"and {ssm['Age only'].iloc[0]:.3f} for age alone.",
-            f"Causal critique: Cohen's kappa {_rng(kappa)}; no model labelled the "
+            f"In the causal critique, Cohen's kappa was {_rng(kappa)}, and no model labelled the "
             f"cholesterol association as reverse causation." if not crit["Cholesterol labelled reverse causation"].any()
-            else f"Causal critique: Cohen's kappa {_rng(kappa)}.",
-            f"Prompt sensitivity of the critique: a structured prompt raised kappa to {_rng(cs['main'])}, but across "
+            else f"In the causal critique, Cohen's kappa was {_rng(kappa)}.",
+            f"The critique was sensitive to the prompt. A structured prompt raised kappa to {_rng(cs['main'])}, but across "
             f"{len(cs['orders'])} category orders each model kept the same label for only {cs['stable'].min()} to "
             f"{cs['stable'].max()} of {cs['n']} associations.",
-            f"Explanations: top-5 claim precision {_rng(g['Claim precision (top 5)'])} when grounded in SHAP "
-            f"against {_rng(u['Claim precision (top 5)'])} without; unsupported claims "
+            f"Explanations grounded in SHAP had a top-5 claim precision of {_rng(g['Claim precision (top 5)'])}, "
+            f"against {_rng(u['Claim precision (top 5)'])} without SHAP values, and their share of unsupported claims was "
             f"{_rng(g['Unsupported claims'])} against {_rng(u['Unsupported claims'])}. A second, independent claim "
             f"extractor confirmed the gain in precision for every model.",
         ],
         "interpretation": (
-            "Small open-weight models are weak tabular predictors, below age alone, but useful where the task rests on prior "
-            "knowledge or on information handed to them: ranking variables without data and explaining a model "
-            "whose attributions they are given. The ranking benefit comes from prior knowledge that an analyst's list "
-            "supplies equally well, and with very few labelled rows age alone does better. They are not reliable judges of causal structure, and few-shot "
-            "prompting can erase what predictive signal they have, so each configuration must be checked before use."),
+            "Small open-weight models are weak tabular predictors that rank participants less well than age alone. They are "
+            "useful where the task rests on prior knowledge or on information handed to them, as when they rank "
+            "variables without data or explain a model whose attributions they are given. An analyst's list supplies the "
+            "same prior knowledge equally well, however, and with very few labelled rows age alone does better. The "
+            "models are not reliable judges of causal structure. Because few-shot prompting can erase what predictive "
+            "signal they have, each configuration must be checked before use."),
     }
 
 
@@ -635,12 +639,49 @@ def age_vs_llm() -> dict:
     return {"age": age["AUROC"], "ci": age["AUROC 95% CI"].replace("-", " to "), "best": llm["AUROC"].max()}
 
 
-SHARED_LIMITS = [
-    "All results come from one data source, NHANES. Validation on later survey cycles tests stability over time "
-    "but is not external validation, and the findings have not been checked in another population or health system.",
-    "NHANES records whether a participant has ever been told they had CHD, so every model here detects existing "
-    "disease; none of the results describe the risk of future events.",
-]
+def outcome_facts() -> dict:
+    """Outcome check against the CDC files and the outcome-definition analysis (diag_broader_outcome.py)."""
+    d = TAB.parent / "diagnostics" / "broader_outcome"
+    lab = pd.read_csv(d / "label_check.csv", index_col=0)["value"]
+    runs = pd.read_csv(d / "summary.csv").set_index(["Definition", "Model"])
+    assoc = pd.read_csv(d / "associations.csv", index_col=[0, 1])
+    assert lab["label mismatches"] == lab["age mismatches"] == lab["sex mismatches"] == 0
+    out = {"lab": lab, "runs": runs, "assoc": assoc}
+    for k in ("chd", "broad", "strict"):
+        r = runs.loc[k]
+        out[k] = {"n": int(r["n"].iloc[0]), "cases": int(r["Cases"].iloc[0]), "xgb": r.loc["XGBoost"],
+                  "lr": r.loc["Logistic regression (L2)"], "leaky": r["Leaky AUROC"].iloc[0],
+                  "fixed": r["Corrected AUROC"].iloc[0]}
+        # The papers say that the main findings hold under every definition: check each of them.
+        inverse = [f"{v}" for v in ("Total-Cholesterol", "Systolic", "X60-sec-pulse")]
+        assert (assoc.loc[[(v, "per SD") for v in inverse], f"Upper {k}"] < 1).all()
+        assert out[k]["leaky"] > 0.95 and out[k]["fixed"] < 0.70
+        assert abs(out[k]["xgb"]["AUROC"] - out[k]["lr"]["AUROC"]) < 0.01
+        assert abs(out[k]["lr"]["Calibration slope"] - 1) < abs(out[k]["xgb"]["Calibration slope"] - 1)
+    return out
+
+
+def shared_limits() -> list[str]:
+    """Limitations that apply to both papers."""
+    lab = outcome_facts()["lab"]
+    either, n0 = int(lab["controls with either"]), int(lab["participants"] - lab["cases"])
+    return [
+        "All results come from one data source, NHANES. Validation on later survey cycles tests stability over time "
+        "but is not external validation, and the findings have not been checked in another population or health system.",
+        "NHANES records whether a participant has ever been told they had CHD. Every model here therefore detects "
+        "existing disease, and none of the results describe the risk of future events.",
+        f"The outcome is one self-reported questionnaire item (MCQ160C) that was not verified against medical records. "
+        f"Heart attack and angina are asked about separately, and {either:,} of the {n0:,} participants without reported CHD "
+        f"({either / n0:.1%}) reported one or both ({int(lab['controls with heart attack']):,} heart attack, "
+        f"{int(lab['controls with angina']):,} angina).",
+        f"The study file holds {int(lab['participants']):,} of the {int(lab['adults in NHANES']):,} adults aged 20 years or "
+        f"older in these nine cycles. The {int(lab['adults left out']):,} adults who are absent from it were older on average "
+        f"({lab['mean age, left out']:.1f} against {lab['mean age, study']:.1f} years) and reported CHD slightly more often "
+        f"({lab['CHD prevalence, left out']:.1%} against {lab['CHD prevalence, study']:.1%}), so the sample is not fully "
+        f"representative of the survey.",
+    ]
+
+
 LLM_LIMITS = [
     "Four small open-weight models were tested, each with one prompt template per task and greedy decoding. Other "
     "wording, larger models or other decoding settings may give different results.",
@@ -784,17 +825,17 @@ def extractor_text(ex: dict) -> str:
     r = ex["rng"]
     return (f"To test whether these scores depend on the extractor, {EXT2}, which is not one of the evaluated models, "
             f"read the same explanations with the same prompt. On the template explanations, whose claims are known, it "
-            f"recovered {c.loc[EXT2, 'Recall']:.0%} of the claims, against {c.loc[EXT1, 'Recall']:.0%} for {EXT1}; every "
-            f"valid claim that either extractor returned was correct. The effect of grounding was confirmed: precision "
-            f"was higher with SHAP values for every model, by {_rng(g['Difference'])}, and every 95% interval excluded "
-            f"zero. The second extractor gave higher coverage for grounded explanations (top-3 recall "
+            f"recovered {c.loc[EXT2, 'Recall']:.0%} of the claims, against {c.loc[EXT1, 'Recall']:.0%} for {EXT1}, and every "
+            f"valid claim that either extractor returned was correct. The second extractor confirmed the effect of "
+            f"grounding. Precision was higher with SHAP values for every model, by {_rng(g['Difference'])}, and every 95% "
+            f"interval excluded zero. It also gave higher coverage for grounded explanations (top-3 recall "
             f"{r('grounded', 'Top-3 recall', EXT2)}) and fewer unsupported claims "
-            f"({r('grounded', 'Unsupported claims', EXT2)}). Part of that gap is a naming error, not a false claim: "
-            f"{ex['bad_name'][EXT1]:.0%} of the claims {EXT1} extracted from grounded explanations used a name outside "
-            f"the requested list, against {ex['bad_name'][EXT2]:.0%} for {EXT2}, and such claims count as unsupported. "
-            f"Where both extractors found the same variable they gave the same direction in "
-            f"{_rng(ex['same_dir'], '{:.0%}')} of cases. We found no sign that {EXT1} favoured its own explanations: for "
-            f"every metric the interval for a self-scoring advantage included zero.")
+            f"({r('grounded', 'Unsupported claims', EXT2)}). Part of that gap comes from naming errors and does not "
+            f"represent false claims. Of the claims {EXT1} extracted from grounded explanations, "
+            f"{ex['bad_name'][EXT1]:.0%} used a name outside the requested list, against {ex['bad_name'][EXT2]:.0%} for "
+            f"{EXT2}, and such claims count as unsupported. Where both extractors found the same variable they gave the "
+            f"same direction in {_rng(ex['same_dir'], '{:.0%}')} of cases. We found no sign that {EXT1} favoured its own "
+            f"explanations, as the interval for a self-scoring advantage included zero for every metric.")
 
 
 def critic_ci_table(df_agg: pd.DataFrame, ci: pd.DataFrame) -> pd.DataFrame:
@@ -910,81 +951,92 @@ class Citations:
 
 def build_paper1(df_bench, df_proto, df_imb, df_sub, df_temp, summary, df_assoc, df_port, df_ref) -> Path:
     """Build Paper 1: Leakage-Free Classical ML Benchmark (FL & Hardware as future work)."""
+    of = outcome_facts()
     doc = init_doc(
         P1_TITLE,
         "Paper 1: Classical Machine Learning Baseline and Methodological Audit (v7)"
     )
     add_abstract(
         doc,
-        "Some machine learning studies of heart disease report accuracy near 99%, and balancing the classes before the "
+        "Some machine learning studies of heart disease report accuracy near 99%. Balancing the classes before the "
         "train-test split can produce such figures without a better model. We measure this effect for coronary heart "
-        "disease (CHD) in a national survey. Using 37,079 adult participants (1,508 CHD cases, 4.07% prevalence) across nine "
-        "NHANES survey cycles (1999 to 2016) and 48 routine predictors, we audit pre-split NearMiss-2 resampling "
-        "and establish a strict leakage-free 5-fold cross-validation benchmark. Pre-split NearMiss-2 distorts "
-        "feature-outcome correlations (e.g., GGT shifts from r = +0.015 to -0.505) and creates illusory "
-        "discrimination that collapses under natural prevalence. Under leakage-free evaluation, XGBoost "
+        "disease (CHD) in a national survey, using 37,079 adult participants (1,508 CHD cases, 4.07% prevalence) from nine "
+        "NHANES survey cycles (1999 to 2016) and 48 routine predictors. We first audit pre-split NearMiss-2 resampling "
+        "and then establish a strict leakage-free 5-fold cross-validation benchmark. Pre-split NearMiss-2 distorts "
+        "feature-outcome correlations (e.g., GGT shifts from r = +0.015 to -0.505) and creates apparent "
+        "discrimination that is lost under natural prevalence. Under leakage-free evaluation, XGBoost "
         "(AUROC 0.875, 95% CI 0.867 to 0.882) and L2 Logistic Regression (AUROC 0.870, 95% CI 0.861 to 0.878) "
-        "achieve virtually identical discrimination, while L2 Logistic Regression delivers superior calibration "
-        "(calibration slope 0.975, calibration-in-the-large -0.002). Age-adjusted association analysis exposes "
-        "strong reverse-causation signatures (lower total cholesterol, pulse, and systolic blood pressure "
-        "associated with prevalent CHD, consistent with treatment after diagnosis). Privacy-preserving federated "
-        "learning across multi-site clinical cohorts and embedded hardware acceleration of the portable linear "
-        "models are planned as dedicated next-phase extensions following this baseline study.",
+        "discriminate almost equally well, and L2 Logistic Regression is better calibrated "
+        "(calibration slope 0.975, calibration-in-the-large -0.002). Age-adjusted association analysis shows "
+        "strong reverse-causation signatures, in which lower total cholesterol, pulse, and systolic blood pressure are "
+        "associated with prevalent CHD, consistent with treatment after diagnosis. "
+        f"These findings held when self-reported heart attack and angina were added to the outcome ({of['broad']['cases']:,} "
+        "cases). Privacy-preserving federated learning across multi-site clinical cohorts and embedded hardware "
+        "acceleration of the portable linear models are planned as the next phases of this work.",
         "Coronary Heart Disease, NHANES, Data Leakage, NearMiss-2, Calibration, Reverse Causation, Temporal Validation"
     )
 
     cite = Citations(P1_REFS)
     add_heading(doc, "1. Introduction", level=1)
     doc.add_paragraph(
-        "Accurate risk stratification for coronary heart disease (CHD) from routine clinical and laboratory "
-        "measurements is a cornerstone of preventive cardiology. CHD is uncommon in population surveys, so studies often "
+        "Preventive cardiology depends on accurate risk stratification for coronary heart disease (CHD) from routine clinical "
+        "and laboratory measurements. CHD is uncommon in population surveys, so studies often "
         f"balance the classes by undersampling, for example with NearMiss {cite('mani')}, or by oversampling, for example "
-        f"with SMOTE {cite('smote')}. If this is done on the whole dataset before the train-test split, the test data are "
+        f"with SMOTE {cite('smote')}. When this is done on the whole dataset before the train-test split, the test data are "
         "no longer a sample of the population and may share information with the training data. This paper measures the "
         "size of that effect in the National Health and Nutrition Examination Survey (NHANES) "
-        f"{cite('nhanes')}, sets a benchmark for seven model families without it, and examines calibration, clinical "
-        "utility, subgroup performance, reverse causation and stability over later survey cycles."
+        f"{cite('nhanes')}. It also sets a benchmark for seven model families without leakage and examines their "
+        "calibration, clinical utility, subgroup performance, reverse causation and stability over later survey cycles."
     )
     proto = _ix(df_proto)
     add_heading(doc, "1.1 Related work", level=2)
     doc.add_paragraph(
-        f"Leakage is a known problem in machine learning. A review found it in 17 fields, affecting 294 papers "
+        f"Leakage is a known problem in machine learning, and one review found it in 17 fields, affecting 294 papers "
         f"{cite('kapoor')}. In heart disease, a study of survey data from the Centers for Disease Control and Prevention "
         f"reported 99% accuracy with k-nearest neighbors {cite('iacobescu')}. A later comment reported that the classes had "
-        f"been balanced before the split and that accuracy fell to about 80% once this was corrected {cite('eltawil')}; the "
-        f"authors have replied {cite('reply')}. Separately, imbalance corrections have been shown to harm calibration "
+        f"been balanced before the split and that accuracy fell to about 80% once this was corrected {cite('eltawil')}. The "
+        f"authors have replied {cite('reply')}. Imbalance corrections have also been shown to harm calibration "
         f"without improving discrimination {cite('goorbergh')}."
     )
     doc.add_paragraph(
         f"Two earlier studies classified CHD in NHANES with convolutional neural networks. Dutta et al. used the same "
         f"survey cycles and number of participants as this study and reported a balanced accuracy of 79.5% on imbalanced "
-        f"test data {cite('dutta')}. Muniasamy et al. reported an accuracy of 99.36% {cite('muniasamy')}. Recent work has "
-        f"adopted leakage-free designs: nested cross-validation with calibration and decision curves in 920 patients of "
-        f"the UCI heart disease cohorts {cite('gedik')}, SMOTE inside each fold for CHD with diabetes in NHANES "
-        f"{cite('li')}, and training-fold-only tuning in a large telephone survey with a further evaluation on NHANES "
-        f"{cite('islam')}."
+        f"test data {cite('dutta')}, while Muniasamy et al. reported an accuracy of 99.36% {cite('muniasamy')}. Leakage-free "
+        f"designs have been adopted in more recent work, including nested cross-validation with calibration and decision "
+        f"curves in 920 patients of the UCI heart disease cohorts {cite('gedik')}, SMOTE inside each fold for CHD with "
+        f"diabetes in NHANES {cite('li')}, and training-fold-only tuning in a large telephone survey with a further "
+        f"evaluation on NHANES {cite('islam')}."
     )
     doc.add_paragraph(
-        "A leakage-free evaluation is therefore not new in itself. This study adds three things. It measures the "
-        "inflation directly, by running the flawed and the corrected protocol on the same participants (AUROC "
-        f"{proto.iloc[0]['AUROC']:.3f} and {proto.iloc[1]['AUROC']:.3f}), and shows which predictors the resampling "
-        "distorts. It reports calibration, clinical utility and temporal validation at the natural prevalence of a "
-        "national survey. It also shows that several associations with CHD run opposite to the known causal direction, "
-        "which limits what models trained on prevalent disease can be used for."
+        "A leakage-free evaluation is therefore not new in itself, and the contribution of this study lies in three "
+        "additions. The inflation is measured directly, by running the flawed and the corrected protocol on the same "
+        f"participants (AUROC {proto.iloc[0]['AUROC']:.3f} and {proto.iloc[1]['AUROC']:.3f}) and identifying which predictors "
+        "the resampling distorts. Calibration, clinical utility and temporal validation are reported at the natural "
+        "prevalence of a national survey. Finally, several associations with CHD are shown to run opposite to the known "
+        "causal direction, which limits what models trained on prevalent disease can be used for."
     )
 
     add_heading(doc, "2. Cohort and Leakage-Free Experimental Protocol", level=1)
     doc.add_paragraph(
         "The study cohort comprises 37,079 adult NHANES participants (1,508 self-reported CHD cases; 4.07% "
         "prevalence) with 48 predictors (40 numeric laboratory/anthropometric variables and 8 categorical "
-        "demographic/behavioral variables). "
-        f"Dutta et al. {cite('dutta')} reported 1,300 CHD cases among the same number of participants; the file analyzed "
-        "here records 1,508. Participant identifiers (SEQN) are strictly excluded from modeling. "
-        "Right-skewed numeric predictors receive log-transformation inside linear-model pipelines only, and all "
+        "demographic/behavioral variables). A participant is a case if they answered yes to NHANES item MCQ160C, which asks "
+        "adults aged 20 years or older whether a doctor or other health professional has ever told them that they had "
+        "coronary heart disease. We matched the study file to the public CDC questionnaire and demographic files on the "
+        f"participant identifier (SEQN), and the CHD label, age and sex agreed for all {int(of['lab']['participants']):,} "
+        f"participants. Dutta et al. {cite('dutta')} reported 1,300 CHD cases among the same number of participants; the "
+        "file analyzed here records 1,508, the number given by the CDC files for these participants, and we could not "
+        "determine the source of the difference. SEQN is strictly excluded from modeling."
+    )
+    doc.add_paragraph(
+        "Right-skewed numeric predictors receive log-transformation inside linear-model pipelines only. All "
         "imputation, scaling, and encoding steps are fit strictly within each training fold of 5-fold stratified "
-        "cross-validation (seed = 2095) with 1,000-replicate bootstrap confidence intervals. The model families include "
+        "cross-validation (seed = 2095), and confidence intervals use 1,000 bootstrap replicates. The model families include "
         f"XGBoost {cite('xgboost')}. Calibration is reported as slope and calibration-in-the-large {cite('calster')}, and "
-        f"clinical utility as net benefit in decision curves {cite('vickers')}."
+        f"clinical utility as net benefit in decision curves {cite('vickers')}. In a sensitivity analysis we repeated the "
+        "leakage audit, benchmark, association analysis and temporal validation with two other outcome definitions. The "
+        "broader definition also counts self-reported heart attack or angina as a case. The stricter one keeps the "
+        "original cases and removes controls who reported either condition."
     )
     add_native_figure(doc, lambda: F.design_p1(summary),
                       "Study design: cohort, leakage audit, leakage-free cross-validation, model families and evaluation.")
@@ -1001,15 +1053,17 @@ def build_paper1(df_bench, df_proto, df_imb, df_sub, df_temp, summary, df_assoc,
     assert xs["Age"].max() < xs["Sex"].min() and xs[("Diabetes", "yes")] < xs[("Diabetes", "no")]
     doc.add_paragraph(
         f"Discrimination was similar in men and women (XGBoost AUROC {xs[('Sex', 'male')]:.3f} and "
-        f"{xs[('Sex', 'female')]:.3f}) but lower within age bands ({_rng(xs['Age'], '{:.3f}')}) and in participants with "
+        f"{xs[('Sex', 'female')]:.3f}). It was lower within age bands ({_rng(xs['Age'], '{:.3f}')}) and in participants with "
         f"diabetes ({xs[('Diabetes', 'yes')]:.3f}, against {xs[('Diabetes', 'no')]:.3f} without), groups in which age "
-        "varies less and so separates cases from controls less well (Table 3). "
-        "Crucially, age-adjusted logistic regression reveals pronounced reverse-causation signatures: lower "
+        "varies less and so separates cases from controls less well (Table 3)."
+    )
+    doc.add_paragraph(
+        "Age-adjusted logistic regression shows pronounced reverse-causation signatures. Lower "
         "total cholesterol, lower systolic blood pressure, and lower resting pulse are associated "
         "with prevalent CHD, a pattern consistent with diagnosed patients receiving statins, antihypertensives, and "
-        "beta-blockers; medication use was not among the study variables, so this could not be tested directly. "
-        "Temporal validation training on earlier NHANES cycles and testing on held-out later cycles confirms "
-        "stable out-of-time discrimination."
+        "beta-blockers. Medication use was not among the study variables, so this could not be tested directly. "
+        "When models were trained on earlier NHANES cycles and tested on held-out later cycles, discrimination remained "
+        "stable."
     )
     ag = pd.read_csv(TAB.parent / "diagnostics" / "age_by_subgroup.csv").set_index(["Grouping", "Subgroup"])
     key = pd.MultiIndex.from_frame(df_sub[["Grouping", "Subgroup"]])
@@ -1033,18 +1087,54 @@ def build_paper1(df_bench, df_proto, df_imb, df_sub, df_temp, summary, df_assoc,
     add_df_table(doc, df_temp, "Table 4. Temporal Validation Across Held-Out NHANES Survey Cycles.")
     add_native_figure(doc, F.fig_temporal, "Temporal validation: CHD prevalence by survey cycle (A; blue: training cycles, orange: test cycles) and calibration on the later cycles (B).")
 
+    add_heading(doc, "4.1 Sensitivity to the outcome definition", level=2)
+    b, st, ch = of["broad"], of["strict"], of["chd"]
+    orc = lambda v, k: (f"{of['assoc'].loc[(v, 'per SD'), f'OR {k}']:.2f}, 95% CI {of['assoc'].loc[(v, 'per SD'), f'Lower {k}']:.2f} "
+                        f"to {of['assoc'].loc[(v, 'per SD'), f'Upper {k}']:.2f}")
+    t_out = doc._chd.n_tab + 1
+    doc.add_paragraph(
+        f"Adding self-reported heart attack and angina to the outcome raised the number of cases from {ch['cases']:,} to "
+        f"{b['cases']:,}, and the main findings held (Table {t_out}). Discrimination was slightly lower, with an AUROC of "
+        f"{b['xgb']['AUROC']:.3f} for XGBoost and {b['lr']['AUROC']:.3f} for logistic regression, and the calibration slope of "
+        f"logistic regression again lay closer to 1. Total cholesterol remained inversely associated with the outcome "
+        f"(OR per SD {orc('Total-Cholesterol', 'broad')}), as did systolic blood pressure ({orc('Systolic', 'broad')}) and "
+        f"resting pulse ({orc('X60-sec-pulse', 'broad')}), although all three associations were weaker than in the main "
+        f"analysis."
+    )
+    assert all(of["assoc"].loc[(v, "per SD"), "OR broad"] > of["assoc"].loc[(v, "per SD"), "OR chd"]
+               for v in ("Total-Cholesterol", "Systolic", "X60-sec-pulse"))
+    assert b["xgb"]["AUROC"] < ch["xgb"]["AUROC"] < st["xgb"]["AUROC"] and st["fixed"] < 0.5
+    doc.add_paragraph(
+        f"Removing the {ch['n'] - st['n']:,} controls who reported either condition had the opposite effect on "
+        f"discrimination, which rose to {st['xgb']['AUROC']:.3f} for XGBoost and {st['lr']['AUROC']:.3f} for logistic "
+        f"regression. Pre-split resampling inflated performance under every definition. The AUROC fell from "
+        f"{b['leaky']:.3f} to {b['fixed']:.3f} with the broader outcome once NearMiss-2 was confined to the training data, "
+        f"and from {st['leaky']:.3f} to {st['fixed']:.3f}, below chance, with the stricter controls."
+    )
+    names = {"chd": "CHD (main analysis)", "broad": "CHD, heart attack or angina",
+             "strict": "CHD; controls without heart attack or angina"}
+    otab = pd.DataFrame([{"Outcome definition": names[k], "n": f"{of[k]['n']:,}", "Cases": f"{of[k]['cases']:,}",
+                          "AUROC, resampled before split": f"{of[k]['leaky']:.3f}",
+                          "AUROC, NearMiss-2 in training data only": f"{of[k]['fixed']:.3f}",
+                          "Model": lab_, "AUROC (95% CI)": f"{r['AUROC']:.3f} ({r['AUROC 95% CI'].replace('-', ' to ')})",
+                          "Calibration slope": f"{r['Calibration slope']:.3f}",
+                          "AUROC, later cycles": f"{r['Temporal AUROC']:.3f}"}
+                         for k in names for lab_, r in (("XGBoost", of[k]["xgb"]), ("Logistic regression (L2)", of[k]["lr"]))])
+    add_df_table(doc, otab, "Sensitivity of the main results to the outcome definition. The two resampling columns refer to "
+                            "the random forest of Table 1 and do not depend on the model named in the row.")
+
     add_heading(doc, "5. Planned Next-Phase Extensions (Future Work)", level=1)
     doc.add_paragraph(
-        "This manuscript intentionally scopes its empirical contribution to centralized, leakage-free "
-        "methodological benchmarking on NHANES. Two major translational extensions are planned for subsequent "
-        "phases and are NOT yet implemented in this study: (1) Federated Learning, extending the calibrated "
-        "classical models to privacy-preserving multi-institutional training across distributed hospital and "
-        "survey nodes without raw patient data exchange; and (2) Embedded Hardware Implementation, synthesizing "
-        "and benchmarking the lightweight linear models (whose portable C/JSON mathematical specifications are "
-        "verified here) on resource-constrained edge/FPGA/microcontroller targets for point-of-care screening."
+        "The empirical scope of this manuscript is limited to centralized, leakage-free methodological benchmarking on "
+        "NHANES. Two extensions are planned for subsequent phases and are NOT yet implemented in this study. The first is "
+        "Federated Learning, which would extend the calibrated classical models to privacy-preserving multi-institutional "
+        "training across distributed hospital and survey nodes without raw patient data exchange. The second is Embedded "
+        "Hardware Implementation, in which the lightweight linear models, whose portable C/JSON mathematical "
+        "specifications are verified here, would be synthesized and benchmarked on resource-constrained "
+        "edge/FPGA/microcontroller targets for point-of-care screening."
     )
 
-    add_limitations(doc, "5.1", SHARED_LIMITS)
+    add_limitations(doc, "5.1", shared_limits())
     cite.write(doc)
     return finish(doc, DOC_OUT / "Paper1_CHD_LeakageFree_v7.docx",
                   overview_p1(summary, df_proto, df_bench, df_temp, df_assoc, df_port, df_ref))
@@ -1224,9 +1314,10 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
     add_abstract(
         doc,
         f"Small open-weight language models are proposed as tabular clinical predictors, variable selectors, causal "
-        f"reviewers and explainers, but these uses are usually studied separately, on different data. We evaluated {len(model_names)} models ({models_str}) with deterministic local decoding on "
-        f"NHANES coronary heart disease (CHD) data (37,079 adults, 48 predictors) in four experiments, each with a "
-        f"classical reference: (A) prediction with 0 to 32 in-context examples, scored by stated probability and by "
+        f"reviewers and explainers, but these uses are usually studied separately, on different data. We evaluated "
+        f"{len(model_names)} models ({models_str}) with deterministic local decoding on NHANES coronary heart disease (CHD) "
+        f"data (37,079 adults, 48 predictors). Four experiments, each with a classical reference, covered (A) prediction "
+        f"with 0 to 32 in-context examples, scored by stated probability and by "
         f"next-token P(Yes); (B) ranking of the 48 variables from names and units alone; (C) classification of 21 "
         f"age-adjusted associations as risk factor, reverse causation, confounding, detection bias or null; and (D) "
         f"faithfulness of written explanations to TreeSHAP attributions. The best prediction (AUROC "
@@ -1234,8 +1325,8 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
         f"100 rows and fell short of age alone ({av['age']:.3f}). In-context examples never helped, and for "
         f"{f['model']} they removed the zero-shot signal (AUROC {f['auc'][k0]:.3f} at 0 shots, "
         f"{_rng(rs['auc'].values, '{:.3f}')} with per-participant examples). Rankings from names alone came close to "
-        f"LASSO and beat a LASSO ranking fitted on 50 to 250 rows, but an analyst's prior did as well and age alone "
-        f"did better at those sizes. Agreement on causal labels was poor (kappa {_rng(_ix(df_critic_agg)[KAPPA_COL])}; "
+        f"LASSO and beat a LASSO ranking fitted on 50 to 250 rows. At those sizes, however, an analyst's prior did as well "
+        f"and age alone did better. Agreement on causal labels was poor (kappa {_rng(_ix(df_critic_agg)[KAPPA_COL])}; "
         f"{_rng(sc)} with a structured prompt) and changed with the order of the categories. Explanations were "
         f"mostly correct only when the SHAP values were supplied (top-5 claim precision "
         f"{_rng(g_faith['Claim precision (top 5)'])} against {_rng(u_faith['Claim precision (top 5)'])}). Small "
@@ -1251,17 +1342,19 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
         "Language models are increasingly suggested for four jobs in tabular clinical research: predicting an "
         "outcome from a record, choosing which variables to measure, judging whether an observed association is "
         "causal, and explaining what a risk model does. These uses are usually studied separately, on different data and "
-        "often with larger models, so it is hard to see what a small, locally run model adds. We test all four on one leakage-free dataset, with the same "
-        f"participants and the same four small open-weight models ({models_str}), and give every language-model "
-        "result a classical counterpart: learning curves for prediction, data-driven and clinical rankings for "
-        "variable selection, an analyst's labels for causal critique, and TreeSHAP attributions for explanations "
-        f"(Figure 1). The leakage-free benchmark itself is reported in Paper 1 {cite('paper1')}.")
+        "often with larger models, so it is hard to see what a small, locally run model adds. We test all four on one "
+        f"leakage-free dataset, with the same participants and the same four small open-weight models ({models_str}). Every "
+        "language-model result has a classical counterpart (Figure 1). Prediction is compared with learning curves, "
+        "variable selection with data-driven and clinical rankings, causal critique with an analyst's labels, and "
+        "explanations with TreeSHAP attributions. The leakage-free benchmark itself is reported in Paper 1 "
+        f"{cite('paper1')}.")
     add_heading(doc, "1.1 Related work", level=2)
     doc.add_paragraph(
-        f"Prediction. TabLLM turned table rows into text and classified them with a language model, fine-tuned when labelled rows were used; it was competitive "
-        f"with gradient-boosted trees, especially when very few labelled rows were available {cite('tabllm')}. Examples "
-        f"placed in the prompt can improve a model without training {cite('brown')}, but the result can move between near "
-        f"chance and near the best reported accuracy with the choice and order of the examples {cite('zhao', 'lu')}.")
+        f"Prediction. TabLLM turned table rows into text and classified them with a language model, which was fine-tuned "
+        f"when labelled rows were used. It was competitive with gradient-boosted trees, especially when very few labelled "
+        f"rows were available {cite('tabllm')}. Examples placed in the prompt can improve a model without training "
+        f"{cite('brown')}, but the result can move between near chance and near the best reported accuracy with the choice "
+        f"and order of the examples {cite('zhao', 'lu')}.")
     doc.add_paragraph(
         f"Variable selection. LLM-Select asked language models to score variables from their names and a task "
         f"description, and reported performance competitive with LASSO without access to training data "
@@ -1270,11 +1363,11 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
     doc.add_paragraph(
         f"Causal judgment and explanation. Large models have performed well on benchmarks of causal reasoning, with "
         f"unpredictable failures {cite('kiciman')}. Explanations that models give of their own answers can be plausible "
-        f"but misleading {cite('turpin')}. Our explanation task is different: the model explains the prediction of "
+        f"but misleading {cite('turpin')}. Our explanation task differs in that the model explains the prediction of "
         f"another model, whose attributions are known, so each claim can be checked.")
     doc.add_paragraph(
-        "This study adds a comparison of all four uses in one clinical dataset, with small models that run locally, and "
-        "with two references that such studies can omit: a single strong predictor (age) and an analyst's prior.")
+        "This study compares all four uses in one clinical dataset with small models that run locally. It also includes "
+        "two references that such studies can omit, namely a single strong predictor (age) and an analyst's prior.")
     add_native_figure(doc, lambda: F.design_p2(model_names, df_eff, df_topk),
                       "The four experiments and their classical references.")
 
@@ -1283,20 +1376,22 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
     add_heading(doc, "2.1 Data, split and models", level=2)
     doc.add_paragraph(
         "The data come from the National Health and Nutrition Examination Survey (NHANES) "
-        f"{cite('nhanes')}. The cohort, cleaning and 80/20 stratified split are those of Paper 1 {cite('paper1')}. We "
+        f"{cite('nhanes')}. The cohort, cleaning and 80/20 stratified split are those of Paper 1 {cite('paper1')}. A "
+        "participant has CHD if they answered yes to NHANES item MCQ160C, which asks whether a doctor or other health "
+        "professional has ever told them that they had coronary heart disease; these labels agree with the public CDC files "
+        "for every participant. We "
         f"evaluated Phi-4-mini-instruct {cite('phi')}, Llama-3.2-3B-Instruct, a small model of the Llama 3 family "
         f"{cite('llama')}, MedGemma-4B-IT {cite('medgemma')} and Gemma-3-4B-IT {cite('gemma')}. "
-        "All language-model experiments use one "
-        "evaluation set of 400 test participants (100 with CHD, 300 without), so every model and every classical "
-        "reference is scored on the same people. The models ran locally with greedy decoding, and every response was "
-        "cached, so reruns reproduce the same answers.")
+        "All language-model experiments use one evaluation set of 400 test participants (100 with CHD, 300 without), so "
+        "every model and every classical reference is scored on the same people. The models ran locally with greedy "
+        "decoding, and because every response was cached, reruns reproduce the same answers.")
     add_heading(doc, "2.2 Experiment A: prediction", level=2)
     doc.add_paragraph(
         "Each participant's 48 predictors are written as a short clinical record with units. For each model we used "
-        "k = 0, 8, 16 or 32 balanced in-context examples from the training split and read two scores: the "
-        "probability the model writes, and the next-token ratio P(Yes) = p('Yes') / (p('Yes') + p('No')). The "
-        f"reference is the learning curve of L2 logistic regression and XGBoost {cite('xgboost')} trained on 100 to 10,000 rows (mean "
-        "of five subsamples), plus logistic regression on age alone. A stacking test asks whether the best "
+        "k = 0, 8, 16 or 32 balanced in-context examples from the training split. Two scores were read, the "
+        "probability the model writes and the next-token ratio P(Yes) = p('Yes') / (p('Yes') + p('No')). The "
+        f"reference is the learning curve of L2 logistic regression and XGBoost {cite('xgboost')} trained on 100 to 10,000 "
+        "rows (mean of five subsamples), plus logistic regression on age alone. A stacking test asks whether the best "
         "language-model score adds to full-data XGBoost.")
     add_native_figure(doc, F.design_p3, "Experiment A: evaluation set, prompts, scoring, classical anchoring and diagnostics.")
     add_heading(doc, "2.3 Experiment B: variable selection", level=2)
@@ -1316,21 +1411,21 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
         "variables of each ranking and scored on the full test split. Three models on all 48 variables were added, "
         "including a LASSO whose penalty on each variable is lowered according to the mean language-model rank, an idea "
         f"close to LLM-Lasso {cite('llmlasso')}. "
-        "Sizes, rankings and measures were fixed before the run; the age-only model was added afterwards, because "
+        "Sizes, rankings and measures were fixed before the run. The age-only model was added afterwards, because "
         "every ranking places age first or second, and is a post hoc comparison.")
     add_native_figure(doc, F.design_p4, "Experiment B: scoring predictors from names and units, rankings and top-k evaluation.")
     add_heading(doc, "2.4 Experiment C: causal critique", level=2)
     doc.add_paragraph(
         "Each model saw 21 age-adjusted associations with CHD (odds ratio and 95% CI) from the study data and chose "
         "one of five categories: risk factor, reverse causation, confounded marker, detection bias or no meaningful "
-        "association. An analyst labelled each association beforehand; the key test is whether models recognise the "
+        "association. An analyst labelled each association beforehand. The key test is whether models recognise the "
         "inverse associations of cholesterol, pulse and blood pressure as the result of treatment after diagnosis. "
         f"Agreement is measured with Cohen's kappa {cite('kappa')}.")
     doc.add_paragraph(
-        "Because a poor score could reflect a terse prompt, we ran two alternatives on the same items and models: "
-        "fuller category definitions only, and a structured prompt with the same definitions, one worked example per "
-        "category from other diseases (gout, glaucoma, lung cancer, migraine) and up to five sentences of reasoning "
-        f"before the label. The structured prompt was also run with the categories listed in {n_ord - 1} rotated "
+        "Because a poor score could reflect a terse prompt, we ran two alternatives on the same items and models. The first "
+        "gave fuller category definitions only. The second was a structured prompt with the same definitions, one worked "
+        "example per category from other diseases (gout, glaucoma, lung cancer, migraine) and up to five sentences of "
+        f"reasoning before the label, and it was also run with the categories listed in {n_ord - 1} rotated "
         "orders. The prompts and the criterion for improvement (a 95% paired bootstrap interval for the change in "
         "kappa that excludes zero) were fixed before the run, and no prompt was revised afterwards.")
     add_native_figure(doc, F.design_p5, "Experiment C: observed associations, critique prompt, categories, reference labels and agreement.")
@@ -1338,9 +1433,9 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
     doc.add_paragraph(
         "For 40 stratified test participants we computed exact variable-level TreeSHAP attributions "
         f"{cite('shap')} of the "
-        "leakage-free XGBoost model. Each model wrote a short explanation of each participant's predicted risk twice: "
-        "with the top SHAP attributions supplied (grounded) and with only the record and the risk (ungrounded). "
-        "Phi-4-mini-instruct extracted every claim as a (variable, direction) pair, which was scored against TreeSHAP "
+        "leakage-free XGBoost model. Each model explained each participant's predicted risk twice in a short text, once with "
+        "the top SHAP attributions supplied (grounded) and once with only the record and the risk (ungrounded). "
+        "Phi-4-mini-instruct extracted every claim as a (variable, direction) pair. The pairs were scored against TreeSHAP "
         "for top-5 precision, top-3 recall, direction accuracy and the share of unsupported claims, alongside a "
         "template explanation as reference. Because this extractor is also one of the evaluated models, "
         "Llama-3.1-8B-Instruct repeated the extraction from the same explanations with the same prompt, and both "
@@ -1377,10 +1472,10 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
     doc.add_paragraph(
         f"Next-token P(Yes) ranked participants better than stated probabilities in {n_yes_better} of {n_cfg} model "
         f"and shot combinations, and adding examples never improved on the best zero-shot result. The best "
-        f"configuration matched logistic regression trained on 100 rows ({lr_curve.loc[100]:.3f}), far below the "
+        f"configuration matched logistic regression trained on 100 rows ({lr_curve.loc[100]:.3f}) and was far below the "
         f"full-data model ({lr_curve.iloc[-1]:.3f}). Stacking the best language-model score with XGBoost did not "
-        f"improve AUROC ({stack.iloc[2]:.3f} against {stack.iloc[0]:.3f}). A logistic regression on age alone reached "
-        f"AUROC {av['age']:.3f} (95% CI {av['ci']}) on the same 400 participants, and every language-model "
+        f"improve AUROC ({stack.iloc[2]:.3f} against {stack.iloc[0]:.3f}). On the same 400 participants, a logistic "
+        f"regression on age alone reached AUROC {av['age']:.3f} (95% CI {av['ci']}). Every language-model "
         f"configuration scored lower (best {av['best']:.3f}), so much of what the models capture may be the age gradient.")
     eff_flat = df_eff.copy()
     eff_flat.columns = [f"{a} {b}" for a, b in eff_flat.columns]
@@ -1402,24 +1497,24 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
         f"the outcome and with four strong predictors. At 0 shots {f['model']} scores rise with age, "
         f"glycohemoglobin, systolic pressure and glucose, like the other models. With examples in the prompt these "
         f"correlations turn negative and grow with the number of examples. Its stated probabilities show no such "
-        f"reversal: their correlation with the outcome stays between {f['verb_min_label']:+.2f} and "
-        f"{f['verb_max_label']:+.2f}, and the three other models keep positive correlations with age at every shot "
+        f"reversal, and their correlation with the outcome stays between {f['verb_min_label']:+.2f} and "
+        f"{f['verb_max_label']:+.2f}. The three other models keep positive correlations with age at every shot "
         f"count (lowest {f['others_min_age']:+.2f}).")
     doc.add_paragraph(
         f"We checked the scoring path before attributing this to the model. The P(Yes) values in Table {t_pred} are "
-        f"reproduced exactly from the response cache, the tokenizer pads on the left so the score is read at the last "
-        f"prompt token, each Yes and No variant is a single token, and the {kmax}-shot prompt is about "
-        f"{PROMPT_TOKENS_K32:,} tokens, well inside the model's context window. The same code gives positive rankings "
+        f"reproduced exactly from the response cache. The tokenizer pads on the left, so the score is read at the last "
+        f"prompt token, and each Yes and No variant is a single token. At about {PROMPT_TOKENS_K32:,} tokens, the "
+        f"{kmax}-shot prompt is well inside the model's context window. The same code gives positive rankings "
         f"for the other three models.")
     mass_txt = ", ".join(f"{mf['mass'][k]:.2f} at {k}" for k in mf["shots"])
     doc.add_paragraph(
         f"The ratio P(Yes) / (P(Yes) + P(No)) would carry little information if the model placed almost no "
         f"probability on either answer. We therefore reran {mf['n']} participants one prompt at a time and recorded "
         f"the full next-token distribution (Table {t_mass}). {f['model']} placed a median Yes plus No probability of "
-        f"{mass_txt} shots (range {mf['mass_min']:.2f} to {mf['mass_max']:.2f}); most of the remainder went to "
+        f"{mass_txt} shots (range {mf['mass_min']:.2f} to {mf['mass_max']:.2f}), and most of the remainder went to "
         f"\"{mf['leftover_token']}\", the start of an explanation. Yes or No was the most likely next token in at least "
-        f"{mf['top_yesno_min']:.0%} of prompts at every shot count, so the mass does not collapse at long prompts, and "
-        f"on this subset AUROC still fell from {mf['auc'][0]:.3f} to {mf['auc'][max(mf['shots'])]:.3f}. "
+        f"{mf['top_yesno_min']:.0%} of prompts at every shot count, which shows that the mass does not collapse at long "
+        f"prompts. On this subset AUROC still fell from {mf['auc'][0]:.3f} to {mf['auc'][max(mf['shots'])]:.3f}. "
         f"{mf['other_model']} placed a median {mf['other_mass_lo']:.2f} to {mf['other_mass_hi']:.2f} on Yes or No. "
         f"Single-prompt ratios agreed closely with the batched pipeline values (Spearman {mf['rank_min']:.2f} to "
         f"{mf['rank_max']:.2f} for {f['model']}).")
@@ -1477,14 +1572,15 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
     doc.add_paragraph(
         f"With 10 variables, the language-model rankings beat the LASSO ranking by "
         f"{_rng(dl.loc[50:250, 'mean'], '{:.3f}')} AUROC at 50 to 250 rows and did better in "
-        f"{_rng(dl.loc[50:250, 'win'], '{:.0%}')} of draws. The gain was {dl.loc[500, 'mean']:.3f} at 500 rows and "
+        f"{_rng(dl.loc[50:250, 'win'], '{:.0%}')} of draws. The gain shrank to {dl.loc[500, 'mean']:.3f} at 500 rows and "
         f"{dl.loc[1000, 'mean']:.3f} at 1,000, and from 2,500 rows LASSO was ahead. Against the simpler univariate "
         f"ranking the gain at 50 to 250 rows was smaller ({_rng(du.loc[50:250, 'mean'], '{:.3f}')}), so part of the "
         f"advantage reflects how unstable LASSO is with a handful of cases.")
+    assert dl.loc[50:250, "mean"].min() > dl.loc[500, "mean"] > dl.loc[1000, "mean"]
     doc.add_paragraph(
-        f"Two comparisons limit the claim. The clinical prior performed as well as the language models at every size "
-        f"(mean differences within {dc['mean'].abs().max():.3f}), so the benefit comes from prior knowledge rather "
-        f"than from language models specifically. Age alone reached AUROC {m10['Age only'].iloc[0]:.3f}; with 10 "
+        f"Two comparisons limit this result. The clinical prior performed as well as the language models at every size "
+        f"(mean differences within {dc['mean'].abs().max():.3f}), so the benefit comes from prior knowledge in general and "
+        f"is not specific to language models. Age alone reached AUROC {m10['Age only'].iloc[0]:.3f}. With 10 "
         f"variables the language-model rankings fell short of it by {_rng(-da.loc[50:250, 'mean'], '{:.3f}')} at 50 to "
         f"250 rows, were level at 500 ({da.loc[500, 'mean']:+.3f}), and were ahead only from 1,000 rows "
         f"({da.loc[1000, 'mean']:+.3f}).")
@@ -1492,8 +1588,8 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
         f"Using the language-model ranking as a prior inside LASSO raised AUROC over plain LASSO by "
         f"{_rng(hy.loc[50:500, 'mean'], '{:.3f}')} at 50 to 500 rows, in {_rng(hy.loc[50:500, 'win'], '{:.0%}')} of "
         f"draws, and made no difference with the full split. The ranges across draws are wide and include zero for "
-        f"this comparison at every size. They describe variation between training samples only: all models share one "
-        f"test split, so they are not confidence intervals for a new population.")
+        f"this comparison at every size. Because all models share one test split, these ranges describe variation between "
+        f"training samples only and are not confidence intervals for a new population.")
 
     add_heading(doc, "3.4 Experiment C: causal critique", level=2)
     t_crit = _next_table(doc)
@@ -1508,8 +1604,8 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
                      "Reference label (rows) against each model's label (columns), counts of the 21 associations; darker cells hold more associations.")
     doc.add_paragraph(
         f"With the original prompt, kappa was {_rng(_ix(df_critic_agg)[KAPPA_COL])}. Three models used "
-        f"'{_top_label(df_critic_full, df_critic_agg)}' as a default label and {MG} labelled most associations reverse "
-        "causation; none labelled the cholesterol association correctly. " + critic_ci_text(cs["ci"]))
+        f"'{_top_label(df_critic_full, df_critic_agg)}' as a default label, and {MG} labelled most associations reverse "
+        "causation. None labelled the cholesterol association correctly. " + critic_ci_text(cs["ci"]))
     r2 = cs["rater2"]
     if r2 is not None:
         hr = r2.loc["Reference rater vs second rater"]
@@ -1552,10 +1648,10 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
                     f"to {sm.loc[(m, 'structured'), 'Change hi']:+.2f}")
     doc.add_paragraph(
         f"The structured prompt met the criterion for {MG} ({ch(MG)}) and {GM} ({ch(GM)}), but not for {PH} ({ch(PH)}) or "
-        f"{LL} ({ch(LL)}). The gain for {MG} held in every category order. It started below chance, however, because the "
-        f"model had labelled {sm.loc[(MG, 'original'), 'Top label share']:.0%} of associations reverse causation, so part "
-        f"of the gain is the loss of that default. The gain for {GM} was fragile: the main order gave its highest kappa, "
-        f"and only {len(cs['better'][GM])} of {n_ord} orders met the criterion. {LL} moved from one default to others, "
+        f"{LL} ({ch(LL)}). The gain for {MG} held in every category order. The model had started below chance, however, "
+        f"because it labelled {sm.loc[(MG, 'original'), 'Top label share']:.0%} of associations reverse causation, so part "
+        f"of the gain is the loss of that default. For {GM} the gain was fragile, since the main order gave its highest "
+        f"kappa and only {len(cs['better'][GM])} of {n_ord} orders met the criterion. {LL} moved from one default to others, "
         f"finding {int(sm.loc[(LL, 'structured'), 'RC found'])} of {cs['n_rc']} reverse-causation items at the cost of "
         f"{int(sm.loc[(LL, 'structured'), 'RC false positives'])} false positives.")
     ph = cs["answers"].query("Model == @PH and Arm == 'structured' and Variable == 'Total-Cholesterol'")["Response"].iat[0]
@@ -1575,10 +1671,10 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
     add_native_figure(doc, lambda: F.fig_faithfulness(df_faith), "Grounded and ungrounded explanation faithfulness for each model (means over 40 participants).")
     doc.add_paragraph(
         f"Given the SHAP attributions, the models reported them mostly correctly (top-5 claim precision "
-        f"{_rng(g_faith['Claim precision (top 5)'])}); without them precision fell to "
+        f"{_rng(g_faith['Claim precision (top 5)'])}). Without them, precision fell to "
         f"{_rng(u_faith['Claim precision (top 5)'])} and the share of unsupported claims "
-        f"was {_rng(u_faith['Unsupported claims'])}, against {_rng(g_faith['Unsupported claims'])} with them. Grounding also raised "
-        f"coverage: top-3 recall was {_rng(g_faith['Top-3 recall'])} with SHAP values and "
+        f"was {_rng(u_faith['Unsupported claims'])}, against {_rng(g_faith['Unsupported claims'])} with them. Grounding "
+        f"also raised coverage, with a top-3 recall of {_rng(g_faith['Top-3 recall'])} with SHAP values and "
         f"{_rng(u_faith['Top-3 recall'])} without.")
     add_heading(doc, "3.5.1 Does the claim extractor matter?", level=3)
     doc.add_paragraph(extractor_text(ex))
@@ -1591,30 +1687,29 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
         "Across four tasks, small open-weight language models did not replace simple baselines. As predictors they "
         "were worth about a hundred labelled records and ranked participants less well than age alone. Next-token "
         "probabilities were the better way to read them, but adding examples to the prompt never helped and erased "
-        f"the signal of {f['model']}; with one fixed example set it went below chance. Few-shot prompting is therefore "
-        f"not a safe default, in line with earlier reports of unstable few-shot prompts {cite('zhao', 'lu')}, and each configuration, including the choice of examples, needs its own check against "
-        "labelled data.")
+        f"the signal of {f['model']}, which fell below chance with one fixed example set. Few-shot prompting is therefore "
+        f"not a safe default, in line with earlier reports of unstable few-shot prompts {cite('zhao', 'lu')}. Each "
+        "configuration, including the choice of examples, needs its own check against labelled data.")
     doc.add_paragraph(
         "Where the task rests on prior knowledge or on information handed to the model, results were better. Rankings "
         f"from variable names alone came close to LASSO, as LLM-Select reported for larger models {cite('llmselect')}, and "
-        "were more reliable than LASSO fitted on very few rows, but "
-        "an analyst's list did equally well and age alone did better up to 250 rows, so the benefit is that of prior "
-        "knowledge rather than of language models. Explanations were faithful mainly when the SHAP values were "
-        "supplied, which makes grounding a requirement rather than an option. This held with a second claim extractor, but "
-        "the measured coverage and the share of unsupported claims depended on the extractor, so studies of this kind "
-        "should test their extractor on text with known claims.")
+        "were more reliable than LASSO fitted on very few rows. An analyst's list did equally well, however, and age alone "
+        "did better up to 250 rows, so the benefit is that of prior knowledge and not of language models as such. "
+        "Explanations were faithful mainly when the SHAP values were supplied, which makes grounding a requirement for this "
+        "use. This held with a second claim extractor, but the measured coverage and the share of unsupported claims "
+        "depended on the extractor. Studies of this kind should therefore test their extractor on text with known claims.")
     doc.add_paragraph(
         "The models were not reliable judges of causal structure. With a short prompt they leaned on one default "
-        "label; definitions, worked examples and a reasoning step helped two of four models, but kappa stayed below "
-        f"{max(v[1] for v in cs['range'].values()):.2f} in every category order and labels changed when the same "
+        "label. Definitions, worked examples and a reasoning step helped two of four models, but kappa stayed below "
+        f"{max(v[1] for v in cs['range'].values()):.2f} in every category order, and labels changed when the same "
         "categories were listed differently. Evaluations of this kind should report more than one prompt and more "
         "than one category order.")
-    add_limitations(doc, "4.1", SHARED_LIMITS + LLM_LIMITS + [
+    add_limitations(doc, "4.1", shared_limits() + LLM_LIMITS + [
         "The evaluation set has 400 participants enriched for cases (100 with CHD), so intervals are wide and AUPRC "
         "and raw Brier scores do not carry over to the natural prevalence of about 4%.",
         ("The clinical prior was written by one analyst. The 21 causal reference labels were checked by a second, "
          "blinded rater, but 21 items still give wide kappa intervals. " if cs["rater2"] is not None else
-         "The clinical prior and the 21 causal reference labels were written by one analyst; a blinded second rating "
+         "The clinical prior and the 21 causal reference labels were written by one analyst. A blinded second rating "
          "is not yet available, so the reference labels are not validated, and 21 items give wide kappa intervals. ")
         + "The age-only comparison in the small-sample experiment was added after the main results were seen.",
         "Both claim extractors are language models, and one belongs to the same family as an evaluated model "

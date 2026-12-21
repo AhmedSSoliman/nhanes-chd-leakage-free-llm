@@ -36,6 +36,7 @@ Follow-up analyses, each writing to `outputs_v7/diagnostics/`:
 | `diag_critic_structured.py` | Definitions-only and structured prompts for the causal critique | `submit_diag_critic_structured.slurm` |
 | `diag_age_by_subgroup.py` | Spread of age and age-only AUROC per subgroup (CPU, run directly) | none |
 | `diag_second_extractor.py` | Second claim extractor for explanation faithfulness, with both extractors checked on template explanations (`--check` runs the CPU controls only) | `submit_diag_second_extractor.slurm` |
+| `diag_broader_outcome.py` | Checks the CHD label against the public CDC questionnaire files (`labels`, needs internet), then repeats the Paper 1 analyses with a broader outcome (CHD, heart attack or angina) and with stricter controls (`run`), and combines them (`collect`) | `submit_diag_broader_outcome.slurm` |
 | `diag_critic_agreement.py` | Bootstrap intervals for the causal critique; blinded form for a second rater and, once it is returned (`diagnostics/second_rater/critic_second_rater_returned.xlsx`), inter-rater agreement (CPU, run directly, before the builder) | none |
 
 Submit every job from `Implementation/`; logs go to `Implementation/logs/`.
