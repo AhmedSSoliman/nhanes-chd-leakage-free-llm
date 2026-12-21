@@ -114,8 +114,8 @@ def design_p2(model_names, eff, topk):
         g.box(x, 2.49, bw, 0.7, [("Baseline reference", dict(sz=6.5, bold=True, color="243B53"))]
               + [(r, dict(sz=6, color="486581")) for r in ref], fill="F8FAFC", line="829AB1")
     g.text(0, 3.22, width, 0.3, [("Deterministic decoding (bf16); responses cached; shared 400-participant test set; "
-                                  "fixed claim extractor (Phi-4-mini-instruct).", dict(sz=6, italic=True, color="486581"))])
-    return [("shapes", g, "Four-subsystem architecture")]
+                                  "claim extractor Phi-4-mini-instruct, checked with Llama-3.1-8B-Instruct.", dict(sz=6, italic=True, color="486581"))])
+    return [("shapes", g, "Four-experiment design")]
 
 
 def design_p3():
@@ -160,7 +160,7 @@ def design_p6():
         ("40 participants", ["stratified test", "sample"]),
         ("XGBoost + SHAP", ["leakage-free model", "exact TreeSHAP", "per variable"]),
         ("Explanations", ["grounded (top SHAP)", "ungrounded (record", "and risk only)"]),
-        ("Claim extraction", ["fixed extractor", "(variable, direction)", "tuples"]),
+        ("Claim extraction", ["two extractors", "(variable, direction)", "tuples"]),
         ("Scoring vs SHAP", ["top-5 precision, top-3", "recall, direction,", "unsupported claims"]),
     ], foot="A deterministic template explanation is scored the same way as a reference.")
     return [("shapes", g, "Experiment D protocol")]

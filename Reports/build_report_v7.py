@@ -368,8 +368,11 @@ def main():
     P(doc, f"Given the model's SHAP values, the LLMs wrote mostly faithful explanations (top-5 precision "
            f"{rng(g['Claim precision (top 5)'])}, direction accuracy {rng(g['Direction accuracy'])}). Without them, "
            f"precision fell to {rng(ug['Claim precision (top 5)'])} and unsupported claims rose to "
-           f"{rng(ug['Unsupported claims'])}. Top-3 recall stayed limited even when grounded "
-           f"({rng(g['Top-3 recall'])}).")
+           f"{rng(ug['Unsupported claims'])}. Top-3 recall was {rng(g['Top-3 recall'])} with SHAP values and "
+           f"{rng(ug['Top-3 recall'])} without.")
+    ex = B.extractor_facts(DIAG, faith)
+    P(doc, B.extractor_text(ex))
+    B.add_df_table(doc, ex["table"], "Explanation faithfulness under two claim extractors.", max_rows=len(ex["table"]))
     B.add_native_figure(doc, lambda: F.fig_faithfulness(faith), "Faithfulness of grounded and ungrounded "
                                                                 "explanations.")
     B.add_df_table(doc, faith, "Explanation faithfulness.", max_rows=len(faith))

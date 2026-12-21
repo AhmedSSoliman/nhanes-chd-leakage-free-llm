@@ -19,6 +19,7 @@ Key v7 design guarantees:
 
 from pathlib import Path
 import json
+import numpy as np
 import pandas as pd
 import matplotlib
 matplotlib.use("Agg")
@@ -444,7 +445,7 @@ def generate_v7_figure1(model_names: list[str]) -> Path:
 
     # Middle banner
     models_str = ", ".join(model_names)
-    ax.text(5.5, 4.55, f"Four Evaluation Subsystems Across Non-Chinese Open-Weight Small LLMs ({models_str})",
+    ax.text(5.5, 4.55, f"Four Experiments Across Non-Chinese Open-Weight Small LLMs ({models_str})",
             ha="center", va="center", fontsize=10.2, fontweight="bold", color="#102A43")
 
     subsystems = [
@@ -515,8 +516,8 @@ def overview_p1(summary, df_proto, df_bench, df_temp, df_assoc, df_port, df_ref)
     tl = temp.loc["Logistic regression (L2)"]
     return {
         "brief": (
-            f"Many CHD studies on NHANES report near-perfect accuracy because they balance the classes before "
-            f"splitting the data. We show that this inflates performance (AUROC {orig['AUROC']:.3f} with leakage, "
+            f"Some heart disease models are reported to be almost perfectly accurate. Balancing the classes before "
+            f"splitting the data can produce such results. We measure this in NHANES (AUROC {orig['AUROC']:.3f} with leakage, "
             f"{nm['AUROC']:.3f} without) and set a leakage-free benchmark on {summary['n']:,} adults: {best} reaches "
             f"AUROC {bench.loc[best, 'AUROC']:.3f} and a simple logistic regression {lr['AUROC']:.3f} with better "
             f"calibration. Inverse associations for cholesterol and related measures likely reflect treatment after "
@@ -588,11 +589,11 @@ def overview_p2(model_names, df_pred, df_topk, df_critic, df_faith, df_uni, eff,
             f"prompt)."),
         "proposed": (
             f"We propose a baseline-anchored evaluation of small open-weight language models ({', '.join(model_names)}) "
-            "as tools for tabular clinical work on NHANES CHD data. Four subsystems test prediction, variable "
+            "as tools for tabular clinical work on NHANES CHD data. Four experiments test prediction, variable "
             "selection, causal critique and explanation faithfulness, and each is measured against a leakage-free "
             "classical reference on the same participants."),
         "contributions": [
-            "A four-subsystem framework in which every language-model result has a classical counterpart "
+            "A four-experiment framework in which every language-model result has a classical counterpart "
             "(learning curves, data-driven rankings, reference causal labels, TreeSHAP attributions).",
             f"Prediction: the best configuration ({best['Model']}, "
             f"{'next-token P(Yes)' if best['Mode'] == 'yes_no' else 'stated probability'}, {int(best['Shots'])} shots) reaches "
@@ -615,7 +616,8 @@ def overview_p2(model_names, df_pred, df_topk, df_critic, df_faith, df_uni, eff,
             f"{cs['stable'].max()} of {cs['n']} associations.",
             f"Explanations: top-5 claim precision {_rng(g['Claim precision (top 5)'])} when grounded in SHAP "
             f"against {_rng(u['Claim precision (top 5)'])} without; unsupported claims "
-            f"{_rng(g['Unsupported claims'])} against {_rng(u['Unsupported claims'])}.",
+            f"{_rng(g['Unsupported claims'])} against {_rng(u['Unsupported claims'])}. A second, independent claim "
+            f"extractor confirmed the gain in precision for every model.",
         ],
         "interpretation": (
             "Small open-weight models are weak tabular predictors, below age alone, but useful where the task rests on prior "
@@ -738,6 +740,65 @@ def _second_rater(folder: Path):
     return pd.read_csv(f, index_col="Comparison") if f.exists() else None
 
 
+EXT1, EXT2 = "Phi-4-mini-instruct", "Llama-3.1-8B-Instruct"     # claim extractors of Experiment D
+
+
+def extractor_facts(diag_dir: Path, df_faith: pd.DataFrame) -> dict:
+    """Second claim extractor (diag_second_extractor.py): both sets of scores, plus checks on every statement made."""
+    import json
+    sm = pd.read_csv(diag_dir / "second_extractor_summary.csv")
+    own = sm[sm["Generator"].str.startswith("Self-scoring")]
+    sm = sm[~sm["Generator"].str.startswith("Self-scoring")].set_index(["Condition", "Metric", "Generator"]).sort_index()
+    gr = pd.read_csv(diag_dir / "second_extractor_grounding.csv").set_index(["Metric", "Extractor", "Generator"]).sort_index()
+    ag = pd.read_csv(diag_dir / "second_extractor_agreement.csv")
+    ctl = pd.read_csv(diag_dir / "second_extractor_control.csv").set_index("Extractor")
+    pub = df_faith[df_faith["Condition"] != "reference"].set_index(["Condition", "Generator"]).sort_index()
+    for m in ["Claim precision (top 5)", "Top-3 recall", "Unsupported claims"]:
+        for c in ["grounded", "ungrounded"]:
+            assert (sm.loc[(c, m), EXT1] - pub.loc[c, m]).abs().max() < 1e-3, \
+                "table 15a and the second-extractor files disagree: rerun the pipeline, then diag_second_extractor.py"
+    assert (gr.loc["Claim precision (top 5)", "Diff lo"] > 0).all() and (gr.loc["Top-3 recall", "Diff lo"] > 0).all()
+    assert (gr.loc["Unsupported claims", "Diff hi"] < 0).all()
+    assert ((own["Diff lo"] < 0) & (own["Diff hi"] > 0)).all()                       # no sign of self-favouring
+    assert ctl.loc[EXT2, "Recall"] > 0.9 > ctl.loc[EXT1, "Recall"] and (ctl["Precision"] == 1).all()
+    assert (sm.loc[("grounded", "Unsupported claims"), "Diff hi"] < 0).all()
+    known = set(pd.read_csv(TAB / "13b_feature_rankings_all.csv").iloc[:, 0])
+    cl = pd.read_csv(diag_dir / "second_extractor_claims.csv")
+    cl = cl[cl["Condition"] == "grounded"]
+    bad = {e: np.mean([c.get("variable") not in known for j in x["Claims"] for c in json.loads(j)])
+           for e, x in cl.groupby("Extractor")}
+    names = list(pub.loc["grounded"].index)
+    f = lambda c, m, g, e: f"{sm.loc[(c, m, g), e]:.2f}"
+    table = pd.DataFrame([{"Model": g, "Condition": c, **{f"{short}, {en}": f(c, m, g, e)
+                           for m, short in [("Claim precision (top 5)", "Precision (top 5)"), ("Top-3 recall", "Top-3 recall"),
+                                            ("Unsupported claims", "Unsupported")]
+                           for e, en in [(EXT1, "Phi-4-mini"), (EXT2, "Llama-3.1-8B")]}}
+                          for g in names for c in ["grounded", "ungrounded"]])
+    table.attrs["font"] = 7.5
+    return {"rng": lambda c, m, e: _rng(sm.loc[(c, m), e]), "gain": gr.loc[("Claim precision (top 5)", EXT2)],
+            "control": ctl, "bad_name": bad, "same_dir": ag["Same direction"], "overlap": ag["Variable overlap (Jaccard)"],
+            "table": table}
+
+
+def extractor_text(ex: dict) -> str:
+    """Result of the second extractor, shared by Paper 2 and the project report."""
+    c, g = ex["control"], ex["gain"]
+    r = ex["rng"]
+    return (f"To test whether these scores depend on the extractor, {EXT2}, which is not one of the evaluated models, "
+            f"read the same explanations with the same prompt. On the template explanations, whose claims are known, it "
+            f"recovered {c.loc[EXT2, 'Recall']:.0%} of the claims, against {c.loc[EXT1, 'Recall']:.0%} for {EXT1}; every "
+            f"valid claim that either extractor returned was correct. The effect of grounding was confirmed: precision "
+            f"was higher with SHAP values for every model, by {_rng(g['Difference'])}, and every 95% interval excluded "
+            f"zero. The second extractor gave higher coverage for grounded explanations (top-3 recall "
+            f"{r('grounded', 'Top-3 recall', EXT2)}) and fewer unsupported claims "
+            f"({r('grounded', 'Unsupported claims', EXT2)}). Part of that gap is a naming error, not a false claim: "
+            f"{ex['bad_name'][EXT1]:.0%} of the claims {EXT1} extracted from grounded explanations used a name outside "
+            f"the requested list, against {ex['bad_name'][EXT2]:.0%} for {EXT2}, and such claims count as unsupported. "
+            f"Where both extractors found the same variable they gave the same direction in "
+            f"{_rng(ex['same_dir'], '{:.0%}')} of cases. We found no sign that {EXT1} favoured its own explanations: for "
+            f"every metric the interval for a self-scoring advantage included zero.")
+
+
 def critic_ci_table(df_agg: pd.DataFrame, ci: pd.DataFrame) -> pd.DataFrame:
     """Table 14c with 95% bootstrap intervals over the 21 associations (diag_critic_agreement.py)."""
     agg = _ix(df_agg)
@@ -778,23 +839,91 @@ def critic_text(cs) -> str:
             f"labels, which come from one analyst.")
 
 
+# Reference list of Paper 1. Details were checked against PubMed or Crossref; the arXiv text of [dutta] was read for the
+# cohort numbers quoted in the paper.
+P1_REFS = {
+    "nhanes": "Centers for Disease Control and Prevention, National Center for Health Statistics. National Health and "
+              "Nutrition Examination Survey. https://www.cdc.gov/nchs/nhanes/",
+    "kapoor": "Kapoor S, Narayanan A. Leakage and the reproducibility crisis in machine-learning-based science. "
+              "Patterns. 2023;4(9):100804. doi:10.1016/j.patter.2023.100804",
+    "iacobescu": "Iacobescu P, Marina V, Anghel C, Anghele AD. Evaluating binary classifiers for cardiovascular disease "
+                 "prediction: enhancing early diagnostic capabilities. J Cardiovasc Dev Dis. 2024;11(12):396. "
+                 "doi:10.3390/jcdd11120396",
+    "eltawil": "Eltawil M, Byham-Gray L, Jia Y, Mistry N, Parrott J, Gohel S. Comment on Iacobescu et al. Evaluating "
+               "binary classifiers for cardiovascular disease prediction: enhancing early diagnostic capabilities. "
+               "J Cardiovasc Dev Dis. 2026;13(1):46. doi:10.3390/jcdd13010046",
+    "reply": "Iacobescu P, Marina V, Anghel C, Anghele AD. Reply to Eltawil et al. J Cardiovasc Dev Dis. "
+             "2026;13(1):47. doi:10.3390/jcdd13010047",
+    "muniasamy": "Muniasamy A, Begum A, Sabahath A, Yaqub H, Karunakaran G. Coronary heart disease classification using "
+                 "deep learning approach with feature selection for improved accuracy. Technol Health Care. "
+                 "2024;32(3):1991-2007. doi:10.3233/THC-231807",
+    "dutta": "Dutta A, Batabyal T, Basu M, Acton ST. An efficient convolutional neural network for coronary heart "
+             "disease prediction. Expert Syst Appl. 2020;159:113408. doi:10.1016/j.eswa.2020.113408",
+    "gedik": "Gedik N. Leakage-free evaluation of heart disease prediction models under nested cross-validation: "
+             "discrimination, calibration, and decision-curve analysis. Sci Rep. 2026. "
+             "doi:10.1038/s41598-026-56565-8",
+    "li": "Li K, Zeng G, Zhang Z, et al. Machine learning and SHAP interpretation for predicting coronary heart "
+          "disease-diabetes comorbidity with dietary antioxidants. Sci Rep. 2026;16(1). "
+          "doi:10.1038/s41598-026-51080-2",
+    "islam": "Islam J, Datta D, Akhter F. Leakage-safe precision-aware dual-branch FT-Transformer for population-scale "
+             "heart disease risk prediction. Sensors. 2026;26(11):3417. doi:10.3390/s26113417",
+    "goorbergh": "van den Goorbergh R, van Smeden M, Timmerman D, Van Calster B. The harm of class imbalance corrections "
+                 "for risk prediction models: illustration and simulation using logistic regression. J Am Med Inform "
+                 "Assoc. 2022;29(9):1525-1534. doi:10.1093/jamia/ocac093",
+    "mani": "Mani I, Zhang I. kNN approach to unbalanced data distributions: a case study involving information "
+            "extraction. In: Proceedings of the ICML Workshop on Learning from Imbalanced Datasets; 2003.",
+    "smote": "Chawla NV, Bowyer KW, Hall LO, Kegelmeyer WP. SMOTE: synthetic minority over-sampling technique. J Artif "
+             "Intell Res. 2002;16:321-357. doi:10.1613/jair.953",
+    "xgboost": "Chen T, Guestrin C. XGBoost: a scalable tree boosting system. In: Proceedings of the 22nd ACM SIGKDD "
+               "International Conference on Knowledge Discovery and Data Mining; 2016:785-794. "
+               "doi:10.1145/2939672.2939785",
+    "calster": "Van Calster B, McLernon DJ, van Smeden M, Wynants L, Steyerberg EW. Calibration: the Achilles heel of "
+               "predictive analytics. BMC Med. 2019;17(1):230. doi:10.1186/s12916-019-1466-7",
+    "vickers": "Vickers AJ, Elkin EB. Decision curve analysis: a novel method for evaluating prediction models. Med "
+               "Decis Making. 2006;26(6):565-574. doi:10.1177/0272989X06295361",
+}
+
+
+class Citations:
+    """Numbers references in order of first use; cite('a', 'b') returns '[1,2]' and write() adds the list."""
+
+    def __init__(self, refs: dict):
+        """refs: key -> formatted reference."""
+        self.refs, self.order = refs, []
+
+    def __call__(self, *keys: str) -> str:
+        """In-text marker for one or more references."""
+        for k in keys:
+            if k not in self.order:
+                assert k in self.refs, f"unknown reference {k}"
+                self.order.append(k)
+        return "[" + ",".join(str(n) for n in sorted(self.order.index(k) + 1 for k in keys)) + "]"
+
+    def write(self, doc: Document) -> None:
+        """Reference list; every listed reference must be cited."""
+        assert set(self.order) == set(self.refs), f"uncited: {set(self.refs) - set(self.order)}"
+        add_heading(doc, "References", level=1)
+        for n, k in enumerate(self.order, 1):
+            doc.add_paragraph(f"{n}. {self.refs[k]}")
+
+
 def build_paper1(df_bench, df_proto, df_imb, df_sub, df_temp, summary, df_assoc, df_port, df_ref) -> Path:
     """Build Paper 1: Leakage-Free Classical ML Benchmark (FL & Hardware as future work)."""
     doc = init_doc(
-        "Leakage-Free Detection of Coronary Heart Disease from NHANES Population Data: "
-        "Quantifying Resampling Artifacts, Reverse Causation, Calibration, and Temporal Stability",
+        "Resampling Before the Train-Test Split Inflates Coronary Heart Disease Detection in NHANES: "
+        "A Leakage Audit, Calibration, and Reverse-Causation Study",
         "Paper 1: Classical Machine Learning Baseline and Methodological Audit (v7)"
     )
     add_abstract(
         doc,
-        "Machine learning studies on population health surveys frequently report near-perfect accuracy for "
-        "coronary heart disease (CHD) detection after applying undersampling or oversampling before the "
-        "train-test split. Using 37,079 adult participants (1,508 CHD cases, 4.07% prevalence) across nine "
-        "NHANES survey cycles (1999–2016) and 48 routine predictors, we audit pre-split NearMiss-2 resampling "
+        "Some machine learning studies of heart disease report accuracy near 99%, and balancing the classes before the "
+        "train-test split can produce such figures without a better model. We measure this effect for coronary heart "
+        "disease (CHD) in a national survey. Using 37,079 adult participants (1,508 CHD cases, 4.07% prevalence) across nine "
+        "NHANES survey cycles (1999 to 2016) and 48 routine predictors, we audit pre-split NearMiss-2 resampling "
         "and establish a strict leakage-free 5-fold cross-validation benchmark. Pre-split NearMiss-2 distorts "
         "feature-outcome correlations (e.g., GGT shifts from r = +0.015 to -0.505) and creates illusory "
         "discrimination that collapses under natural prevalence. Under leakage-free evaluation, XGBoost "
-        "(AUROC 0.875, 95% CI 0.867–0.882) and L2 Logistic Regression (AUROC 0.870, 95% CI 0.861–0.878) "
+        "(AUROC 0.875, 95% CI 0.867 to 0.882) and L2 Logistic Regression (AUROC 0.870, 95% CI 0.861 to 0.878) "
         "achieve virtually identical discrimination, while L2 Logistic Regression delivers superior calibration "
         "(calibration slope 0.975, calibration-in-the-large -0.002). Age-adjusted association analysis exposes "
         "strong reverse-causation signatures (lower total cholesterol, pulse, and systolic blood pressure "
@@ -804,25 +933,58 @@ def build_paper1(df_bench, df_proto, df_imb, df_sub, df_temp, summary, df_assoc,
         "Coronary Heart Disease, NHANES, Data Leakage, NearMiss-2, Calibration, Reverse Causation, Temporal Validation"
     )
 
+    cite = Citations(P1_REFS)
     add_heading(doc, "1. Introduction", level=1)
     doc.add_paragraph(
         "Accurate risk stratification for coronary heart disease (CHD) from routine clinical and laboratory "
-        "measurements is a cornerstone of preventive cardiology. However, a recurring methodological flaw in "
-        "applied health-informatics literature is applying class-balancing algorithms (most notably NearMiss-2 "
-        "undersampling or SMOTE) to the entire dataset prior to cross-validation or train-test splitting. "
-        "This paper rigorously quantifies the resulting leakage artifact, establishes a leakage-free classical "
-        "benchmark across seven model families, evaluates calibration, clinical utility, subgroup fairness, "
-        "reverse causation, and temporal generalization across NHANES cycles."
+        "measurements is a cornerstone of preventive cardiology. CHD is uncommon in population surveys, so studies often "
+        f"balance the classes by undersampling, for example with NearMiss {cite('mani')}, or by oversampling, for example "
+        f"with SMOTE {cite('smote')}. If this is done on the whole dataset before the train-test split, the test data are "
+        "no longer a sample of the population and may share information with the training data. This paper measures the "
+        "size of that effect in the National Health and Nutrition Examination Survey (NHANES) "
+        f"{cite('nhanes')}, sets a benchmark for seven model families without it, and examines calibration, clinical "
+        "utility, subgroup performance, reverse causation and stability over later survey cycles."
+    )
+    proto = _ix(df_proto)
+    add_heading(doc, "1.1 Related work", level=2)
+    doc.add_paragraph(
+        f"Leakage is a known problem in machine learning. A review found it in 17 fields, affecting 294 papers "
+        f"{cite('kapoor')}. In heart disease, a study of survey data from the Centers for Disease Control and Prevention "
+        f"reported 99% accuracy with k-nearest neighbors {cite('iacobescu')}. A later comment reported that the classes had "
+        f"been balanced before the split and that accuracy fell to about 80% once this was corrected {cite('eltawil')}; the "
+        f"authors have replied {cite('reply')}. Separately, imbalance corrections have been shown to harm calibration "
+        f"without improving discrimination {cite('goorbergh')}."
+    )
+    doc.add_paragraph(
+        f"Two earlier studies classified CHD in NHANES with convolutional neural networks. Dutta et al. used the same "
+        f"survey cycles and number of participants as this study and reported a balanced accuracy of 79.5% on imbalanced "
+        f"test data {cite('dutta')}. Muniasamy et al. reported an accuracy of 99.36% {cite('muniasamy')}. Recent work has "
+        f"adopted leakage-free designs: nested cross-validation with calibration and decision curves in 920 patients of "
+        f"the UCI heart disease cohorts {cite('gedik')}, SMOTE inside each fold for CHD with diabetes in NHANES "
+        f"{cite('li')}, and training-fold-only tuning in a large telephone survey with a further evaluation on NHANES "
+        f"{cite('islam')}."
+    )
+    doc.add_paragraph(
+        "A leakage-free evaluation is therefore not new in itself. This study adds three things. It measures the "
+        "inflation directly, by running the flawed and the corrected protocol on the same participants (AUROC "
+        f"{proto.iloc[0]['AUROC']:.3f} and {proto.iloc[1]['AUROC']:.3f}), and shows which predictors the resampling "
+        "distorts. It reports calibration, clinical utility and temporal validation at the natural prevalence of a "
+        "national survey. It also shows that several associations with CHD run opposite to the known causal direction, "
+        "which limits what models trained on prevalent disease can be used for."
     )
 
     add_heading(doc, "2. Cohort and Leakage-Free Experimental Protocol", level=1)
     doc.add_paragraph(
         "The study cohort comprises 37,079 adult NHANES participants (1,508 self-reported CHD cases; 4.07% "
         "prevalence) with 48 predictors (40 numeric laboratory/anthropometric variables and 8 categorical "
-        "demographic/behavioral variables). Participant identifiers (SEQN) are strictly excluded from modeling. "
+        "demographic/behavioral variables). "
+        f"Dutta et al. {cite('dutta')} reported 1,300 CHD cases among the same number of participants; the file analyzed "
+        "here records 1,508. Participant identifiers (SEQN) are strictly excluded from modeling. "
         "Right-skewed numeric predictors receive log-transformation inside linear-model pipelines only, and all "
         "imputation, scaling, and encoding steps are fit strictly within each training fold of 5-fold stratified "
-        "cross-validation (seed = 2095) with 1,000-replicate bootstrap confidence intervals."
+        "cross-validation (seed = 2095) with 1,000-replicate bootstrap confidence intervals. The model families include "
+        f"XGBoost {cite('xgboost')}. Calibration is reported as slope and calibration-in-the-large {cite('calster')}, and "
+        f"clinical utility as net benefit in decision curves {cite('vickers')}."
     )
     add_native_figure(doc, lambda: F.design_p1(summary),
                       "Study design: cohort, leakage audit, leakage-free cross-validation, model families and evaluation.")
@@ -883,6 +1045,7 @@ def build_paper1(df_bench, df_proto, df_imb, df_sub, df_temp, summary, df_assoc,
     )
 
     add_limitations(doc, "5.1", SHARED_LIMITS)
+    cite.write(doc)
     return finish(doc, DOC_OUT / "Paper1_CHD_LeakageFree_v7.docx",
                   overview_p1(summary, df_proto, df_bench, df_temp, df_assoc, df_port, df_ref))
 
@@ -1014,6 +1177,7 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
     assert cs["improved"] == [MG, GM] and len(cs["better"][MG]) == n_ord and len(cs["better"][GM]) == 2
     assert not cs["better"][PH] and not cs["better"][LL] and sc.max() < 0.41 and cs["chol"][GM] == 1
     assert sc[GM] == cs["range"][GM][1]
+    ex = extractor_facts(TAB.parent / "diagnostics", df_faith)
     g_faith = df_faith[df_faith["Condition"] == "grounded"]
     u_faith = df_faith[df_faith["Condition"] == "ungrounded"]
 
@@ -1116,7 +1280,10 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
         "with the top SHAP attributions supplied (grounded) and with only the record and the risk (ungrounded). "
         "Phi-4-mini-instruct extracted every claim as a (variable, direction) pair, which was scored against TreeSHAP "
         "for top-5 precision, top-3 recall, direction accuracy and the share of unsupported claims, alongside a "
-        "template explanation as reference.")
+        "template explanation as reference. Because this extractor is also one of the evaluated models, "
+        "Llama-3.1-8B-Instruct repeated the extraction from the same explanations with the same prompt, and both "
+        "extractors were checked on the template explanations, whose claims are known. Intervals resample the 40 "
+        "participants (5,000 times).")
     add_native_figure(doc, F.design_p6, "Experiment D: participants, SHAP attributions, explanation conditions, claim extraction and scoring.")
     add_heading(doc, "2.6 Statistical comparison", level=2)
     doc.add_paragraph(
@@ -1347,9 +1514,14 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
     doc.add_paragraph(
         f"Given the SHAP attributions, the models reported them mostly correctly (top-5 claim precision "
         f"{_rng(g_faith['Claim precision (top 5)'])}); without them precision fell to "
-        f"{_rng(u_faith['Claim precision (top 5)'])} and unsupported claims rose from "
-        f"{_rng(g_faith['Unsupported claims'])} to {_rng(u_faith['Unsupported claims'])}. Grounding fixed precision "
-        f"but not coverage: top-3 recall was {_rng(g_faith['Top-3 recall'])} even when grounded.")
+        f"{_rng(u_faith['Claim precision (top 5)'])} and the share of unsupported claims "
+        f"was {_rng(u_faith['Unsupported claims'])}, against {_rng(g_faith['Unsupported claims'])} with them. Grounding also raised "
+        f"coverage: top-3 recall was {_rng(g_faith['Top-3 recall'])} with SHAP values and "
+        f"{_rng(u_faith['Top-3 recall'])} without.")
+    add_heading(doc, "3.5.1 Does the claim extractor matter?", level=3)
+    doc.add_paragraph(extractor_text(ex))
+    add_df_table(doc, ex["table"], "Explanation faithfulness under two claim extractors, Phi-4-mini-instruct and "
+                 "Llama-3.1-8B-Instruct (means over 40 participants, same explanations and prompt).")
 
     # ---------------------------------------------------------------- 4. Discussion
     add_heading(doc, "4. Discussion", level=1)
@@ -1365,8 +1537,9 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
         "from variable names alone came close to LASSO and were more reliable than LASSO fitted on very few rows, but "
         "an analyst's list did equally well and age alone did better up to 250 rows, so the benefit is that of prior "
         "knowledge rather than of language models. Explanations were faithful mainly when the SHAP values were "
-        "supplied, which makes grounding a requirement rather than an option, and even then they missed many of the "
-        "model's main drivers.")
+        "supplied, which makes grounding a requirement rather than an option. This held with a second claim extractor, but "
+        "the measured coverage and the share of unsupported claims depended on the extractor, so studies of this kind "
+        "should test their extractor on text with known claims.")
     doc.add_paragraph(
         "The models were not reliable judges of causal structure. With a short prompt they leaned on one default "
         "label; definitions, worked examples and a reasoning step helped two of four models, but kappa stayed below "
@@ -1381,9 +1554,9 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
          "The clinical prior and the 21 causal reference labels were written by one analyst; a blinded second rating "
          "is not yet available, so the reference labels are not validated, and 21 items give wide kappa intervals. ")
         + "The age-only comparison in the small-sample experiment was added after the main results were seen.",
-        "Claims were extracted from every explanation by Phi-4-mini-instruct, which is also one of the four models "
-        "tested, so its own explanations may be scored more favourably. A second extractor or human scoring of a "
-        "sample would test this."])
+        "Both claim extractors are language models, and one belongs to the same family as an evaluated model "
+        "(Llama-3.2-3B-Instruct). The template explanations used to check them are simpler than the models' own prose, "
+        "and no person has scored a sample of the extracted claims."])
     return finish(doc, DOC_OUT / "Paper2_LLM_Evaluation_v7.docx",
                   overview_p2(model_names, df_pred, df_topk, df_critic_agg, df_faith, df_uni, df_eff, ss, cs))
 
