@@ -125,8 +125,10 @@ def main():
     B.add_heading(doc, "Summary", 2)
     P(doc, f"The v7 run is complete for the classical analysis and for all four language models ({', '.join(models)}) "
            f"in all four LLM experiments, including 32-shot prompts. Two follow-up diagnostics examine the "
-           f"{inv_model} few-shot result, and a further analysis tests whether the definition of CHD changes the "
-           "conclusions.")
+           f"{inv_model} few-shot result, and two further analyses test whether the definition of CHD or the NHANES survey "
+           "weights change the conclusions.")
+    wf = B.weights_facts()
+    wl = [wf["models"].loc[(m, "weighted")] for m in ("XGBoost", "Logistic regression (L2)")]
     q = pd.DataFrame([
         ["Was the earlier accuracy real?", "No; it came from NearMiss resampling before the split",
          f"Same resampling at natural prevalence: AUROC {nm['AUROC']:.3f}, precision {nm['Precision']:.3f}"],
@@ -145,6 +147,9 @@ def main():
         ["Do the results depend on how CHD is defined?", "No; the main findings hold",
          f"With heart attack and angina added ({of['broad']['cases']:,} cases): XGBoost AUROC "
          f"{of['broad']['xgb']['AUROC']:.3f}, logistic regression {of['broad']['lr']['AUROC']:.3f}"],
+        ["Do the survey weights change the results?", "Not the ranking; the calibration ordering changes",
+         f"Weighted AUROC: XGBoost {wl[0]['AUROC']:.3f}, LR {wl[1]['AUROC']:.3f}; slope {wl[0]['Calibration slope']:.3f} "
+         f"(XGBoost) and {wl[1]['Calibration slope']:.3f} (LR)"],
         ["Do some predictors reflect treatment?", "Probably; medication was not measured",
          f"Total cholesterol OR {a.loc['Total-Cholesterol', 'OR']:.2f} per SD; pulse "
          f"{a.loc['X60-sec-pulse', 'OR']:.2f}; systolic {a.loc['Systolic', 'OR']:.2f}"],
@@ -321,6 +326,21 @@ def main():
     B.add_df_table(doc, B.outcome_table(of), "Main results under three outcome definitions. The two resampling columns refer "
                                             "to the random forest of the leakage audit and do not depend on the model named "
                                             "in the row.")
+    B.add_heading(doc, "Sensitivity to the survey weights", 2)
+    wa, wp = wf["assoc"], wf["prev"]
+    P(doc, f"The main analysis treats the participants as a simple sample. Repeated with the NHANES examination weights, "
+           f"strata and sampling units (Implementation/diag_survey_weights.py), the estimated CHD prevalence was "
+           f"{wp.loc['weighted', 'Prevalence']:.2%} against {wp.loc['unweighted', 'Prevalence']:.2%} unweighted. Discrimination "
+           f"rose slightly (XGBoost {wl[0]['AUROC']:.3f}, logistic regression {wl[1]['AUROC']:.3f}) and the ranking of the "
+           f"models did not change. Calibration did change. XGBoost had the slope closer to 1 ({wl[0]['Calibration slope']:.3f} "
+           f"against {wl[1]['Calibration slope']:.3f}), while logistic regression kept the calibration-in-the-large closer to 0 "
+           f"({wl[1]['Calibration-in-the-large']:+.3f} against {wl[0]['Calibration-in-the-large']:+.3f}). Logistic regression is "
+           f"therefore better calibrated only in the unweighted analysis. The inverse associations remained (total "
+           f"cholesterol OR {wa.loc['Total-Cholesterol', 'OR weighted']:.2f} per SD, pulse {wa.loc['X60-sec-pulse', 'OR weighted']:.2f}, "
+           f"systolic {wa.loc['Systolic', 'OR weighted']:.2f}). The study file holds only part of each cycle's adults, so these are "
+           "not national estimates.")
+    B.add_df_table(doc, B.weights_table(wf), "Out-of-fold discrimination and calibration without and with the survey weights "
+                                             "(weighted intervals: 500 bootstrap draws of sampling units within strata).")
 
     # ------------------------------------------------------------------ sample size and LLM A
     B.add_heading(doc, "LLM Experiment A: prediction and sample efficiency", 2)
@@ -452,10 +472,10 @@ def main():
            "two manuscripts in Manuscripts/v7. All four LLMs completed every experiment, including the 32-shot prompts "
            "that ran out of memory in v6. The outcome-definition analysis ran as a separate job "
            "(Implementation/submit_diag_broader_outcome.slurm), and its first run, with the original outcome, reproduced "
-           "the published tables.")
+           "the published tables. The survey-weights analysis ran as a CPU job (Implementation/submit_diag_survey_weights.slurm, "
+           "about 5 minutes) and reproduces the unweighted benchmark exactly.")
     status = pd.DataFrame([
         ["Hardware measurements", "Pending", "Future work", "Authors to add"],
-        ["Survey weights", "Not used", "Not in the source file", "Weighted analysis needs the NHANES design variables"],
         *([["Second rating of the causal labels", "Pending", "Labels come from one analyst",
             "A clinician completes the blinded form"]] if cs["rater2"] is None else []),
     ], columns=["Item", "Status", "Cause", "Next step"])
@@ -463,7 +483,7 @@ def main():
     P(doc, f"The outputs behind this report are in Outputs-Tables-Figures-Models/outputs_v7. They comprise "
            f"{len(list(TAB.glob('*.csv')))} tables, {len(list((OUT / 'figure_data').glob('*.csv')))} figure-data "
            f"files, {len(list(DIAG.glob('*.csv')))} diagnostic files, a folder for the outcome-definition analysis "
-           "(diagnostics/broader_outcome), saved models and portable exports, and the LLM response cache.")
+           "(diagnostics/broader_outcome), one for the survey-weights analysis (diagnostics/survey_weights), saved models and portable exports, and the LLM response cache.")
 
     # ------------------------------------------------------------------ save (no front section for the report)
     marker = next(p for p in doc.paragraphs if p.text == B.FRONT_MARKER)
