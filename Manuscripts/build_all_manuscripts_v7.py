@@ -186,6 +186,19 @@ def _bullets(doc: Document, items: list) -> None:
         doc.add_paragraph(t, style="List Bullet")
 
 
+def check_pointers(doc: Document, expected: dict) -> None:
+    """Every table and figure must be cited in the text, and the fixed numbers in the text must match the captions."""
+    st = doc._chd
+    caps = {c.split(".")[0]: c for *_, c in st.items}
+    for label, words in expected.items():
+        assert words in caps[label], f"{label} is not the expected display: {caps[label]}"
+    text = " ".join(p.text for p in doc.paragraphs if p.text not in caps.values())
+    cited = {("Table" if k.startswith("Table") else "Figure", int(n)) for k, a in
+             re.findall(r"(Tables?|Figures?) ((?:\d+(?:, | and )?)+)", text) for n in re.findall(r"\d+", a)}
+    missing = [c for c in caps if (c.split()[0], int(c.split()[1])) not in cited]
+    assert not missing, f"never cited in the text: {missing}"
+
+
 def finish(doc: Document, out: Path, overview: dict) -> Path:
     """Write the front section (overview + copies of all display items), move it under the title, and save
     two files: figures as images (out) and figures as editable Word charts (editable_figures/)."""
@@ -1023,7 +1036,7 @@ def build_paper1(df_bench, df_proto, df_imb, df_sub, df_temp, summary, df_assoc,
     doc.add_paragraph(
         "A leakage-free evaluation is therefore not new in itself, and the contribution of this study lies in three "
         "additions. The inflation is measured directly, by running the flawed and the corrected protocol on the same "
-        f"participants (AUROC {proto.iloc[0]['AUROC']:.3f} and {proto.iloc[1]['AUROC']:.3f}) and identifying which predictors "
+        f"participants (area under the receiver operating characteristic curve, AUROC, {proto.iloc[0]['AUROC']:.3f} and {proto.iloc[1]['AUROC']:.3f}) and identifying which predictors "
         "the resampling distorts. Calibration, clinical utility and temporal validation are reported at the natural "
         "prevalence of a national survey. Finally, several associations with CHD are shown to run opposite to the known "
         "causal direction, which limits what models trained on prevalent disease can be used for."
@@ -1031,7 +1044,7 @@ def build_paper1(df_bench, df_proto, df_imb, df_sub, df_temp, summary, df_assoc,
 
     add_heading(doc, "2. Cohort and Leakage-Free Experimental Protocol", level=1)
     doc.add_paragraph(
-        "The study cohort comprises 37,079 adult NHANES participants (1,508 self-reported CHD cases; 4.07% "
+        "The study cohort comprises 37,079 adult NHANES participants from nine survey cycles, 1999 to 2016 (1,508 self-reported CHD cases; 4.07% "
         "prevalence) with 48 predictors (40 numeric laboratory/anthropometric variables and 8 categorical "
         "demographic/behavioral variables). A participant is a case if they answered yes to NHANES item MCQ160C, which asks "
         "adults aged 20 years or older whether a doctor or other health professional has ever told them that they had "
@@ -1049,19 +1062,57 @@ def build_paper1(df_bench, df_proto, df_imb, df_sub, df_temp, summary, df_assoc,
         f"clinical utility as net benefit in decision curves {cite('vickers')}. In a sensitivity analysis we repeated the "
         "leakage audit, benchmark, association analysis and temporal validation with two other outcome definitions. The "
         "broader definition also counts self-reported heart attack or angina as a case. The stricter one keeps the "
-        "original cases and removes controls who reported either condition."
+        "original cases and removes controls who reported either condition. Figure 1 shows the study design."
     )
     add_native_figure(doc, lambda: F.design_p1(summary),
                       "Study design: cohort, leakage audit, leakage-free cross-validation, model families and evaluation.")
 
     add_heading(doc, "3. Resampling Leakage Audit and Classical Benchmark Results", level=1)
+    bench = _ix(df_bench)
+    o, nm_, none_, allneg = (proto.iloc[i] for i in range(4))
+    assert none_["Recall"] == 0 and none_["Accuracy"] == allneg["Accuracy"]
+    doc.add_paragraph(
+        f"When NearMiss-2 was applied to the whole dataset before the split, a random forest reached an accuracy of "
+        f"{o['Accuracy']:.3f} and an AUROC of {o['AUROC']:.3f} (Table 1). Confining the same resampling to the training data "
+        f"and testing at natural prevalence lowered the AUROC to {nm_['AUROC']:.3f} and the precision to "
+        f"{nm_['Precision']:.3f}. Without any resampling the AUROC was {none_['AUROC']:.3f}. No participant with CHD crossed "
+        f"the 0.5 threshold in that model, so its accuracy of {none_['Accuracy']:.3f} equals that of predicting no CHD for "
+        f"everyone."
+    )
+    var = summary["nearmiss_most_distorted"]["variable"]
+    name = {"GGT": "gamma-glutamyl transferase (GGT)"}[var]
+    med = pd.read_csv(TAB / "02_nearmiss_most_distorted.csv").set_index("Group")["50%"]
+    cor = pd.read_csv(OUT_V7 / "figure_data" / "fig02b_nearmiss_correlations.csv").set_index("Variable").loc[var]
+    doc.add_paragraph(
+        f"The resampling also changed which controls the model saw (Figure 2). Among the controls that NearMiss-2 kept, the "
+        f"median {name} was {med['NearMiss-2 controls']:.0f}, compared with {med['All controls']:.0f} in all controls and "
+        f"{med['Cases']:.0f} in cases. The correlation of {var} with CHD shifted from r = {cor['Full data']:+.3f} to "
+        f"{cor['After NearMiss-2']:+.3f}, which made a nearly uninformative enzyme look like a strong predictor."
+    )
     add_df_table(doc, df_proto, "Table 1. Protocol Comparison: Pre-Split Resampling Leakage vs. Leakage-Free Evaluation.")
     add_native_figure(doc, lambda: F.fig_nearmiss(summary), "Distortion induced by pre-split NearMiss-2 undersampling: (A) the controls it keeps, (B) predictor-CHD correlations before and after resampling.")
+    xgb_, lr_, age_ = (bench.loc[m] for m in ("XGBoost", "Logistic regression (L2)", "Age only (logistic)"))
+    multi = bench.drop(index="Age only (logistic)")["AUROC"]
+    dca = pd.read_csv(OUT_V7 / "figure_data" / "fig06b_dca.csv").query("0.02 <= Threshold <= 0.30")
+    assert all((dca[m] > dca[["Treat all", "Treat none"]].max(axis=1)).all() for m in ("XGBoost", "Logistic regression (L2)"))
+    doc.add_paragraph(
+        f"In leakage-free cross-validation, the AUROC of the multivariable models lay between {multi.min():.3f} and "
+        f"{multi.max():.3f} (Table 2, Figure 3), while age alone reached {age_['AUROC']:.3f}. XGBoost had the highest AUROC "
+        f"({xgb_['AUROC']:.3f}, 95% CI {xgb_['AUROC 95% CI'].replace('-', ' to ')}), followed closely by L2 logistic regression "
+        f"({lr_['AUROC']:.3f}, 95% CI {lr_['AUROC 95% CI'].replace('-', ' to ')}). Logistic regression was better calibrated than "
+        f"XGBoost, with a calibration slope of {lr_['Calibration slope']:.3f} against {xgb_['Calibration slope']:.3f} and "
+        f"calibration-in-the-large of {lr_['Calibration-in-the-large']:+.3f} against {xgb_['Calibration-in-the-large']:+.3f}. "
+        f"Between risk thresholds of 0.02 and 0.30, both models gave a higher net benefit than treating everyone or no one "
+        f"(Figure 4). The linear models were exported in portable form (C header and JSON), and the exports reproduce the "
+        f"pipeline to within {df_port['Max |difference|, float64'].max():.1e} in double precision."
+    )
     add_df_table(doc, df_bench, "Table 2. Leakage-Free 5-Fold Cross-Validation Benchmark Leaderboard (n = 37,079).")
     add_native_figure(doc, F.fig_roc_pr, "Out-of-fold ROC (A) and precision-recall (B) curves of the leakage-free classical classifiers; legend values are AUROC and AUPRC.")
     add_native_figure(doc, F.fig_calibration_dca, "Calibration by deciles of predicted risk (A) and decision curves (B).")
 
     add_heading(doc, "4. Subgroup Fairness, Reverse Causation, and Temporal Validation", level=1)
+    tl_ = _ix(df_temp).loc["Logistic regression (L2)"]
+    assert tl_["Calibration-in-the-large"] < 0
     xs = df_sub[df_sub["Model"] == "XGBoost"].set_index(["Grouping", "Subgroup"])["AUROC"]
     assert xs["Age"].max() < xs["Sex"].min() and xs[("Diabetes", "yes")] < xs[("Diabetes", "no")]
     doc.add_paragraph(
@@ -1073,10 +1124,12 @@ def build_paper1(df_bench, df_proto, df_imb, df_sub, df_temp, summary, df_assoc,
     doc.add_paragraph(
         "Age-adjusted logistic regression shows pronounced reverse-causation signatures. Lower "
         "total cholesterol, lower systolic blood pressure, and lower resting pulse are associated "
-        "with prevalent CHD, a pattern consistent with diagnosed patients receiving statins, antihypertensives, and "
+        "with prevalent CHD (Figure 5), a pattern consistent with diagnosed patients receiving statins, antihypertensives, and "
         "beta-blockers. Medication use was not among the study variables, so this could not be tested directly. "
         "When models were trained on earlier NHANES cycles and tested on held-out later cycles, discrimination remained "
-        "stable."
+        f"stable (Table 4, Figure 6). Logistic regression had an AUROC of {tl_['AUROC']:.3f} and a calibration slope of "
+        f"{tl_['Calibration slope']:.3f} on the later cycles. Its calibration-in-the-large was "
+        f"{tl_['Calibration-in-the-large']:.3f}, so predicted risks were on average too high there."
     )
     ag = pd.read_csv(TAB.parent / "diagnostics" / "age_by_subgroup.csv").set_index(["Grouping", "Subgroup"])
     key = pd.MultiIndex.from_frame(df_sub[["Grouping", "Subgroup"]])
@@ -1131,7 +1184,7 @@ def build_paper1(df_bench, df_proto, df_imb, df_sub, df_temp, summary, df_assoc,
     add_heading(doc, "5. Planned Next-Phase Extensions (Future Work)", level=1)
     doc.add_paragraph(
         "The empirical scope of this manuscript is limited to centralized, leakage-free methodological benchmarking on "
-        "NHANES. Two extensions are planned for subsequent phases and are NOT yet implemented in this study. The first is "
+        "NHANES. Two extensions are planned for subsequent phases and are not yet implemented in this study. The first is "
         "Federated Learning, which would extend the calibrated classical models to privacy-preserving multi-institutional "
         "training across distributed hospital and survey nodes without raw patient data exchange. The second is Embedded "
         "Hardware Implementation, in which the lightweight linear models, whose portable C/JSON mathematical "
@@ -1141,6 +1194,9 @@ def build_paper1(df_bench, df_proto, df_imb, df_sub, df_temp, summary, df_assoc,
 
     add_limitations(doc, "5.1", shared_limits())
     cite.write(doc)
+    check_pointers(doc, {"Table 1": "Protocol", "Table 2": "Benchmark", "Table 3": "Subgroup", "Table 4": "Temporal",
+                         "Figure 1": "Study design", "Figure 2": "NearMiss-2", "Figure 3": "ROC", "Figure 4": "decision curves",
+                         "Figure 5": "odds ratios", "Figure 6": "Temporal"})
     return finish(doc, DOC_OUT / "Paper1_CHD_LeakageFree_v7.docx",
                   overview_p1(summary, df_proto, df_bench, df_temp, df_assoc, df_port, df_ref))
 
@@ -1362,7 +1418,7 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
         f"and order of the examples {cite('zhao', 'lu')}.")
     doc.add_paragraph(
         f"Variable selection. LLM-Select asked language models to score variables from their names and a task "
-        f"description, and reported performance competitive with LASSO without access to training data "
+        f"description, and reported performance competitive with the least absolute shrinkage and selection operator (LASSO) without access to training data "
         f"{cite('llmselect')}. LLM-Lasso used language-model scores to set the LASSO penalty of each variable and "
         f"outperformed standard LASSO in biomedical case studies {cite('llmlasso')}.")
     doc.add_paragraph(
@@ -1392,7 +1448,7 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
         "decoding, and because every response was cached, reruns reproduce the same answers.")
     add_heading(doc, "2.2 Experiment A: prediction", level=2)
     doc.add_paragraph(
-        "Each participant's 48 predictors are written as a short clinical record with units. For each model we used "
+        "Each participant's 48 predictors are written as a short clinical record with units (Figure 2). For each model we used "
         "k = 0, 8, 16 or 32 balanced in-context examples from the training split. Two scores were read, the "
         "probability the model writes and the next-token ratio P(Yes) = p('Yes') / (p('Yes') + p('No')). The "
         f"reference is the learning curve of L2 logistic regression and XGBoost {cite('xgboost')} trained on 100 to 10,000 "
@@ -1402,10 +1458,10 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
     add_heading(doc, "2.3 Experiment B: variable selection", level=2)
     doc.add_paragraph(
         "Each model scored the importance of every predictor for CHD from its label and unit alone, one prompt per "
-        f"variable, without seeing any records, as in LLM-Select {cite('llmselect')}. "
+        f"variable, without seeing any records, as in LLM-Select {cite('llmselect')} (Figure 3). "
         "Logistic regression and XGBoost were trained on the top k variables "
         f"(k = 2 to 20) of each ranking and compared with LASSO {cite('lasso')}, "
-        "gradient boosting importance, univariate AUROC, mutual "
+        "gradient boosting importance, univariate area under the receiver operating characteristic curve (AUROC), mutual "
         "information, an analyst's clinical prior and random orderings.")
     doc.add_paragraph(
         f"Because a ranking that needs no data should matter most when data are scarce, we also drew {ss['draws']} "
@@ -1425,7 +1481,7 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
         "one of five categories: risk factor, reverse causation, confounded marker, detection bias or no meaningful "
         "association. An analyst labelled each association beforehand. The key test is whether models recognise the "
         "inverse associations of cholesterol, pulse and blood pressure as the result of treatment after diagnosis. "
-        f"Agreement is measured with Cohen's kappa {cite('kappa')}.")
+        f"Agreement is measured with Cohen's kappa {cite('kappa')} (Figure 4).")
     doc.add_paragraph(
         "Because a poor score could reflect a terse prompt, we ran two alternatives on the same items and models. The first "
         "gave fuller category definitions only. The second was a structured prompt with the same definitions, one worked "
@@ -1439,7 +1495,7 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
         "For 40 stratified test participants we computed exact variable-level TreeSHAP attributions "
         f"{cite('shap')} of the "
         "leakage-free XGBoost model. Each model explained each participant's predicted risk twice in a short text, once with "
-        "the top SHAP attributions supplied (grounded) and once with only the record and the risk (ungrounded). "
+        "the top SHAP attributions supplied (grounded) and once with only the record and the risk (ungrounded; Figure 5). "
         "Phi-4-mini-instruct extracted every claim as a (variable, direction) pair. The pairs were scored against TreeSHAP "
         "for top-5 precision, top-3 recall, direction accuracy and the share of unsupported claims, alongside a "
         "template explanation as reference. Because this extractor is also one of the evaluated models, "
@@ -1452,11 +1508,19 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
         "AUROC intervals use stratified bootstrap resampling. In the unified comparison every model is compared with "
         "L2 logistic regression trained on the full training split, using a paired bootstrap of the AUROC difference "
         "(1,000 draws). Because the evaluation set is enriched for cases, Brier scores are recalibrated before "
-        "comparison and AUPRC does not carry over to the natural prevalence of about 4%.")
+        "comparison and the area under the precision-recall curve (AUPRC) does not carry over to the natural prevalence of about 4%.")
 
     # ---------------------------------------------------------------- 3. Results
     add_heading(doc, "3. Results", level=1)
     add_heading(doc, "3.1 All models on the same participants", level=2)
+    uni = _ix(df_uni)
+    top, xg_u, lr_u = uni.iloc[0], uni.loc["XGBoost"], uni.loc["Logistic regression (L2)"]
+    assert uni.index[0] == "Stacked ensemble (classical only)"
+    doc.add_paragraph(
+        f"Table 1 and Figure 6 compare every model on the same 400 participants. The stacked ensemble of classical models "
+        f"ranked first (AUROC {top['AUROC']:.3f}), with XGBoost ({xg_u['AUROC']:.3f}) and logistic regression "
+        f"({lr_u['AUROC']:.3f}) almost level with it. No language-model configuration reached the AUROC of logistic "
+        f"regression on age alone ({av['age']:.3f}).")
     low = df_uni[df_uni["Parse rate"] < 0.95]
     assert len(low) == 1
     add_df_table(doc, leaderboard_table(df_uni),
@@ -1476,10 +1540,10 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
                  "therefore differ slightly from the leaderboard, which uses 1,000 draws and sets missing scores to the median.")
     doc.add_paragraph(
         f"Next-token P(Yes) ranked participants better than stated probabilities in {n_yes_better} of {n_cfg} model "
-        f"and shot combinations, and adding examples never improved on the best zero-shot result. The best "
-        f"configuration matched logistic regression trained on 100 rows ({lr_curve.loc[100]:.3f}) and was far below the "
+        f"and shot combinations (Table 2), and adding examples never improved on the best zero-shot result. The best "
+        f"configuration matched logistic regression trained on 100 rows ({lr_curve.loc[100]:.3f}; Table 3, Figure 7) and was far below the "
         f"full-data model ({lr_curve.iloc[-1]:.3f}). Stacking the best language-model score with XGBoost did not "
-        f"improve AUROC ({stack.iloc[2]:.3f} against {stack.iloc[0]:.3f}). On the same 400 participants, a logistic "
+        f"improve AUROC ({stack.iloc[2]:.3f} against {stack.iloc[0]:.3f}; Table 4). On the same 400 participants, a logistic "
         f"regression on age alone reached AUROC {av['age']:.3f} (95% CI {av['ci']}). Every language-model "
         f"configuration scored lower (best {av['best']:.3f}), so much of what the models capture may be the age gradient.")
     eff_flat = df_eff.copy()
@@ -1551,7 +1615,8 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
     doc.add_paragraph(
         f"With the top 10 variables, logistic regression reached AUROC {_rng(llm10.values, '{:.3f}')} on the "
         f"language-model rankings against {t.loc[('Logistic regression', 'LASSO')]:.3f} for LASSO fitted on the full "
-        "training split.")
+        "training split (Table 8, Figure 8). Table 9 gives the rank that each method assigned to variables with known "
+        "reverse causation or bias, and Figure 9 shows how far the rankings agree with one another.")
     add_df_table(doc, df_topk, "Top-k test AUROC for the language-model, data-driven, clinical and random rankings.")
     add_df_table(doc, df_biased, "Ranks given to known reverse-causation and biased variables by each selection method.")
     add_native_figure(doc, lambda: F.fig_topk(df_topk), "Test AUROC of logistic regression (A) and XGBoost (B) trained on the top-k variables of each ranking (thick lines: language models and clinical prior; dashed: random).")
@@ -1577,7 +1642,7 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
     doc.add_paragraph(
         f"With 10 variables, the language-model rankings beat the LASSO ranking by "
         f"{_rng(dl.loc[50:250, 'mean'], '{:.3f}')} AUROC at 50 to 250 rows and did better in "
-        f"{_rng(dl.loc[50:250, 'win'], '{:.0%}')} of draws. The gain shrank to {dl.loc[500, 'mean']:.3f} at 500 rows and "
+        f"{_rng(dl.loc[50:250, 'win'], '{:.0%}')} of draws (Tables 10 and 11, Figure 10). The gain shrank to {dl.loc[500, 'mean']:.3f} at 500 rows and "
         f"{dl.loc[1000, 'mean']:.3f} at 1,000, and from 2,500 rows LASSO was ahead. Against the simpler univariate "
         f"ranking the gain at 50 to 250 rows was smaller ({_rng(du.loc[50:250, 'mean'], '{:.3f}')}), so part of the "
         f"advantage reflects how unstable LASSO is with a handful of cases.")
@@ -1608,7 +1673,8 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
     add_table_figure(doc, lambda d: _confusion_tables(d, df_critic_full, df_critic_agg),
                      "Reference label (rows) against each model's label (columns), counts of the 21 associations; darker cells hold more associations.")
     doc.add_paragraph(
-        f"With the original prompt, kappa was {_rng(_ix(df_critic_agg)[KAPPA_COL])}. Three models used "
+        f"With the original prompt, kappa was {_rng(_ix(df_critic_agg)[KAPPA_COL])} (Table 12, Figure 11) against the reference "
+        f"labels in Table 13. Three models used "
         f"'{_top_label(df_critic_full, df_critic_agg)}' as a default label, and {MG} labelled most associations reverse "
         "causation. None labelled the cholesterol association correctly. " + critic_ci_text(cs["ci"]))
     r2 = cs["rater2"]
@@ -1652,7 +1718,7 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
     ch = lambda m: (f"{sm.loc[(m, 'structured'), 'Change']:+.2f}, 95% CI {sm.loc[(m, 'structured'), 'Change lo']:+.2f} "
                     f"to {sm.loc[(m, 'structured'), 'Change hi']:+.2f}")
     doc.add_paragraph(
-        f"The structured prompt met the criterion for {MG} ({ch(MG)}) and {GM} ({ch(GM)}), but not for {PH} ({ch(PH)}) or "
+        f"The structured prompt (Table 14, Figure 12) met the criterion for {MG} ({ch(MG)}) and {GM} ({ch(GM)}), but not for {PH} ({ch(PH)}) or "
         f"{LL} ({ch(LL)}). The gain for {MG} held in every category order. The model had started below chance, however, "
         f"because it labelled {sm.loc[(MG, 'original'), 'Top label share']:.0%} of associations reverse causation, so part "
         f"of the gain is the loss of that default. For {GM} the gain was fragile, since the main order gave its highest "
@@ -1664,7 +1730,7 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
     assert quote in ph
     doc.add_paragraph(
         f"Only {cs['stable'].min()} to {cs['stable'].max()} of {cs['n']} associations received the same label from a "
-        f"model in all {n_ord} orders. The written reasoning was also unreliable. For total cholesterol, {PH} stated "
+        f"model in all {n_ord} orders (Table 15). The written reasoning was also unreliable. For total cholesterol, {PH} stated "
         f"that \"{quote}\", although the prompt says that predictors were measured after any diagnosis. {GM} labelled "
         f"cholesterol correctly in the main order and in no other. The prompts were written with knowledge of the "
         "reference labels and of the original answers, and the gout example shows the same pattern that cholesterol "
@@ -1675,14 +1741,15 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
     add_native_figure(doc, F.fig_shap, "Global TreeSHAP importance of the leakage-free XGBoost model: mean absolute SHAP value of the 18 strongest features, coloured by the direction of their effect.")
     add_native_figure(doc, lambda: F.fig_faithfulness(df_faith), "Grounded and ungrounded explanation faithfulness for each model (means over 40 participants).")
     doc.add_paragraph(
+        f"In the XGBoost model that is being explained, age has by far the largest mean absolute SHAP value (Figure 13). "
         f"Given the SHAP attributions, the models reported them mostly correctly (top-5 claim precision "
-        f"{_rng(g_faith['Claim precision (top 5)'])}). Without them, precision fell to "
+        f"{_rng(g_faith['Claim precision (top 5)'])}; Table 16, Figure 14). Without them, precision fell to "
         f"{_rng(u_faith['Claim precision (top 5)'])} and the share of unsupported claims "
         f"was {_rng(u_faith['Unsupported claims'])}, against {_rng(g_faith['Unsupported claims'])} with them. Grounding "
         f"also raised coverage, with a top-3 recall of {_rng(g_faith['Top-3 recall'])} with SHAP values and "
         f"{_rng(u_faith['Top-3 recall'])} without.")
     add_heading(doc, "3.5.1 Does the claim extractor matter?", level=3)
-    doc.add_paragraph(extractor_text(ex))
+    doc.add_paragraph(extractor_text(ex) + " Table 17 gives the scores under both extractors.")
     add_df_table(doc, ex["table"], "Explanation faithfulness under two claim extractors, Phi-4-mini-instruct and "
                  "Llama-3.1-8B-Instruct (means over 40 participants, same explanations and prompt).")
 
@@ -1721,6 +1788,14 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
         "(Llama-3.2-3B-Instruct). The template explanations used to check them are simpler than the models' own prose, "
         "and no person has scored a sample of the extracted claims."])
     cite.write(doc)
+    check_pointers(doc, {"Table 1": "Unified", "Table 2": "Prediction results", "Table 3": "learning curves", "Table 4": "Stacking",
+                         "Table 8": "Top-k", "Table 9": "Ranks given", "Table 10": "Mean test AUROC", "Table 11": "Paired",
+                         "Table 12": "agreement with the reference", "Table 13": "Reference labels", "Table 14": "structured",
+                         "Table 15": "order", "Table 16": "faithfulness", "Table 17": "two claim extractors",
+                         "Figure 1": "four experiments", "Figure 2": "Experiment A", "Figure 3": "Experiment B",
+                         "Figure 4": "Experiment C", "Figure 5": "Experiment D", "Figure 6": "Unified", "Figure 7": "learning curves",
+                         "Figure 8": "top-k", "Figure 9": "Spearman", "Figure 10": "training rows", "Figure 11": "Reference label",
+                         "Figure 12": "kappa by prompt", "Figure 13": "TreeSHAP importance", "Figure 14": "faithfulness"})
     return finish(doc, DOC_OUT / "Paper2_LLM_Evaluation_v7.docx",
                   overview_p2(model_names, df_pred, df_topk, df_critic_agg, df_faith, df_uni, df_eff, ss, cs))
 
@@ -1750,8 +1825,8 @@ def _confusion_tables(doc: Document, df_full: pd.DataFrame, df_agg: pd.DataFrame
                       title=f"{m} (Cohen's kappa {kap:.2f})")
 
 
-def main() -> None:
-    """Load verified v7 tables, generate updated Figure 1, and build both .docx manuscripts."""
+def build_both() -> tuple:
+    """Load the v7 result tables and build both manuscripts; returns their paths and the model names."""
     df_bench = pd.read_csv(TAB / "04_benchmark_leaderboard.csv")
     df_proto = pd.read_csv(TAB / "03_protocol_comparison.csv")
     df_imb = pd.read_csv(TAB / "06_imbalance_strategies.csv")
@@ -1784,6 +1859,12 @@ def main() -> None:
         build_paper2(model_names, df_pred, df_stack, df_eff_mi, df_drv, df_topk, df_rank_all, df_biased,
                      df_critic_agg, df_critic_full, df_ref, df_faith, df_uni, ss, cs),
     ]
+    return outputs, model_names
+
+
+def main() -> None:
+    """Build both .docx manuscripts."""
+    outputs, model_names = build_both()
     print(f"Generated {len(outputs)} v7 Word manuscripts for models {model_names}:")
     for p in outputs:
         print("  -", p)

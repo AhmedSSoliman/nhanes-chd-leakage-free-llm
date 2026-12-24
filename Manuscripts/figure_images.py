@@ -106,6 +106,11 @@ def save_both(doc, charts, out: Path) -> Path:
     native.parent.mkdir(exist_ok=True)
     doc.save(str(native))
     charts.write(native)
+    return save_images(doc, charts, out)
+
+
+def save_images(doc, charts, out: Path, text_width: float = TEXT_WIDTH) -> Path:
+    """Replace every figure marker in the document with its image, at most text_width inches wide, and save it to out."""
     with tempfile.TemporaryDirectory(prefix="chd_figs_", dir="/tmp") as tmp:
         left = render(charts.pending, Path(tmp))
         for p in list(doc.paragraphs):
@@ -121,7 +126,7 @@ def save_both(doc, charts, out: Path) -> Path:
             for f in files:
                 with Image.open(f) as im:
                     width = im.width / DPI
-                    width *= min(1.0, TEXT_WIDTH / width, MAX_HEIGHT * DPI / im.height)   # shrink to fit the page
+                    width *= min(1.0, text_width / width, MAX_HEIGHT * DPI / im.height)   # shrink to fit the page
                 pic = p.add_run().add_picture(str(f), width=Inches(width))
                 pic._inline.docPr.set("descr", alt)
         assert not left, f"figures not placed: {list(left)}"
