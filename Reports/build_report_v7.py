@@ -190,7 +190,7 @@ def main():
            f"({s['prevalence']:.2%}) report that a doctor or other health professional has told them they had CHD "
            f"(NHANES item MCQ160C). After cleaning, {len(s['predictors'])} predictors remain. Because the outcome is "
            "prevalent, self-reported disease, the task is to detect existing CHD and the results do not predict future "
-           "events. Survey weights are not in the file.")
+           "events. Survey weights are not in the file; a sensitivity analysis adds them from the public CDC files.")
     P(doc, f"We matched the file to the public CDC questionnaire and demographic files on the participant identifier. "
            f"The CHD label, age and sex agreed for all {int(lab['participants']):,} participants. The nine cycles contain "
            f"{int(lab['adults in NHANES']):,} adults aged 20 years or older, and the {int(lab['adults left out']):,} who are "
