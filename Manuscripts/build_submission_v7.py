@@ -53,19 +53,19 @@ P1 = {
          "the train-test split can produce such figures without a better model. We measured this effect for coronary heart "
          "disease (CHD) in a national survey and set a leakage-free benchmark."),
         ("Methods", "We analyzed 37,079 adults (1,508 with self-reported CHD) from nine cycles of the National Health and "
-         "Nutrition Examination Survey (1999 to 2016), using 48 predictors. NearMiss-2 undersampling before the split was "
+         "Nutrition Examination Survey (1999 to 2016) with 48 predictors. NearMiss-2 undersampling before the split was "
          "compared with the same method confined to the training data. Models were compared by five-fold cross-validation and "
-         "examined for calibration, net benefit, age-adjusted associations, temporal stability and sensitivity to a broader "
-         "outcome."),
-        ("Results", "With resampling before the split, a random forest reached an area under the receiver operating "
-         "characteristic curve (AUROC) of 0.988, which fell to 0.690 when resampling was confined to the training data. "
+         "examined for calibration, net benefit, age-adjusted associations, temporal stability, a broader outcome and "
+         "survey weights."),
+        ("Results", "With pre-split resampling, a random forest reached an area under the receiver operating "
+         "characteristic curve (AUROC) of 0.988, against 0.690 with resampling confined to the training data. "
          "Without leakage, XGBoost (AUROC 0.875, 95% CI 0.867 to 0.882) and logistic regression (0.870, 95% CI 0.861 to 0.878) "
-         "discriminated almost equally well, and logistic regression was better calibrated (slope 0.975 against 0.933). Age "
-         "alone reached 0.817. Lower total cholesterol, pulse and systolic blood pressure were associated with CHD, consistent "
-         "with treatment after diagnosis. The findings held when self-reported heart attack and angina were added to the "
-         "outcome (2,660 cases)."),
-        ("Conclusions", "Resampling before the split made a weak protocol look nearly perfect. A simple logistic regression was "
-         "close to the best model without leakage. These models detect existing disease and do not estimate causal risk."),
+         "discriminated almost equally well, and logistic regression was better calibrated (slope 0.975 against 0.933). "
+         "Lower total cholesterol, pulse and systolic blood pressure were associated with CHD, consistent "
+         "with treatment after diagnosis. The findings held with heart attack and angina added to the outcome (2,660 "
+         "cases). With survey weights, discrimination was similar, but XGBoost had the slope closer to 1."),
+        ("Conclusions", "Resampling before the split made a weak protocol look nearly perfect. Without leakage, simple logistic "
+         "regression was close to the best model. These models detect existing disease and do not estimate causal risk."),
     ],
     "aims": "This study aims to evaluate how much resampling before the split inflates the apparent performance of CHD models "
             "in NHANES, and how well models built without leakage discriminate, stay calibrated and hold up over later survey "
@@ -81,6 +81,7 @@ P1 = {
         ("Subgroup fairness, reverse causation, and temporal validation", 2,
          "4. Subgroup Fairness, Reverse Causation, and Temporal Validation"),
         ("Sensitivity to the outcome definition", 2, "4.1 Sensitivity to the outcome definition"),
+        ("Sensitivity to the survey weights", 2, "4.2 Sensitivity to the survey weights"),
         ("DISCUSSION", 1, "discussion"),
         ("Planned next-phase extensions (future work)", 2, "5. Planned Next-Phase Extensions (Future Work)"),
         ("Limitations", 2, "5.1 Limitations"),
@@ -97,7 +98,10 @@ P1 = {
         "Without leakage, a regularized logistic regression came within 0.005 AUROC of the best model, and its calibration was "
         "closer to ideal. A simple and portable model is therefore a reasonable choice for this task. Age alone reached an "
         "AUROC of 0.817, so much of the discrimination seen in the whole cohort reflects age. This also helps to explain why "
-        "the AUROC was lower within age bands and in participants with diabetes, where age varies less.",
+        "the AUROC was lower within age bands and in participants with diabetes, where age varies less. With the survey "
+        "weights applied, both models discriminated slightly better, but XGBoost then had the calibration slope closer to 1 "
+        "and logistic regression the calibration-in-the-large closer to 0. Neither model was better calibrated on both "
+        "measures in the weighted population.",
         "Total cholesterol, systolic blood pressure and resting pulse were inversely associated with CHD, which is opposite to "
         "the known causal direction. Treatment after diagnosis is a likely explanation, since statins, antihypertensives and "
         "beta-blockers lower these measurements. The associations became weaker but kept their direction when self-reported "
@@ -107,7 +111,8 @@ P1 = {
     "conclusion": lambda c: [
         "Resampling before the train-test split raised the AUROC of a random forest from 0.690 to 0.988 in NHANES, and that gain "
         "was lost when the test data kept their natural prevalence. Without leakage, XGBoost and logistic regression detected "
-        "prevalent CHD almost equally well, and logistic regression was better calibrated. Discrimination was stable over later "
+        "prevalent CHD almost equally well. Logistic regression was better calibrated in the unweighted analysis, although not "
+        "on every measure with the survey weights. Discrimination was stable over later "
         "survey cycles, and the main findings held under a broader definition of the outcome. Inverse associations for cholesterol and related "
         "measures likely reflect treatment after diagnosis, so these models describe existing disease and not causal risk."],
 }

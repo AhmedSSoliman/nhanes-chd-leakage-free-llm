@@ -526,6 +526,7 @@ def overview_p1(summary, df_proto, df_bench, df_temp, df_assoc, df_port, df_ref)
     inv = inv[(inv["Upper"] < 1) & (inv["Contrast"] == "per SD")].sort_values("OR")
     tl = temp.loc["Logistic regression (L2)"]
     OF = outcome_facts()
+    WF = weights_facts()["models"]
     return {
         "brief": (
             f"Some heart disease models are reported to be almost perfectly accurate, a result that can arise when the "
@@ -560,6 +561,9 @@ def overview_p1(summary, df_proto, df_bench, df_temp, df_assoc, df_port, df_ref)
             f"of {tl['Calibration slope']:.3f}.",
             f"The main findings hold when self-reported heart attack and angina are added to the outcome "
             f"({OF['broad']['cases']:,} cases; XGBoost AUROC {OF['broad']['xgb']['AUROC']:.3f}).",
+            f"With the NHANES survey weights, XGBoost reaches AUROC {WF.loc[('XGBoost', 'weighted'), 'AUROC']:.3f} and "
+            f"logistic regression {WF.loc[('Logistic regression (L2)', 'weighted'), 'AUROC']:.3f}; XGBoost then has the "
+            "calibration slope closer to 1 and logistic regression the calibration-in-the-large closer to 0.",
             f"The linear models are exported in portable form (C header and JSON) and reproduce the pipeline to within "
             f"{df_port['Max |difference|, float64'].max():.1e} in double precision.",
         ],
@@ -672,6 +676,29 @@ def outcome_facts() -> dict:
         assert abs(out[k]["xgb"]["AUROC"] - out[k]["lr"]["AUROC"]) < 0.01
         assert abs(out[k]["lr"]["Calibration slope"] - 1) < abs(out[k]["xgb"]["Calibration slope"] - 1)
     return out
+
+
+def weights_facts() -> dict:
+    """Survey-weights sensitivity analysis (Implementation/diag_survey_weights.py)."""
+    d = TAB.parent / "diagnostics" / "survey_weights"
+    models = pd.read_csv(d / "models.csv").set_index(["Model", "Weighting"])
+    prev = pd.read_csv(d / "prevalence.csv").set_index("Weighting")
+    assoc = pd.read_csv(d / "associations.csv", index_col=0)
+    chk = pd.read_csv(d / "weights_check.csv", index_col=0)["value"]
+    for v in ("Total-Cholesterol", "Systolic", "X60-sec-pulse"):        # the text says the inverse associations remain
+        assert assoc.loc[v, "Upper weighted"] < 1
+    return {"models": models, "prev": prev, "assoc": assoc, "check": chk}
+
+
+def weights_table(wf: dict) -> pd.DataFrame:
+    """Unweighted and survey-weighted discrimination and calibration of the out-of-fold predictions."""
+    rows = []
+    for (m, how), r in wf["models"].iterrows():
+        ci = lambda k: "" if pd.isna(r.get(f"{k} lower")) else f" ({r[f'{k} lower']:.3f} to {r[f'{k} upper']:.3f})"
+        rows.append({"Model": m, "Weighting": how, "AUROC": f"{r['AUROC']:.3f}{ci('AUROC')}",
+                     "Calibration slope": f"{r['Calibration slope']:.3f}{ci('Calibration slope')}",
+                     "Calibration-in-the-large": f"{r['Calibration-in-the-large']:+.3f}{ci('Calibration-in-the-large')}"})
+    return pd.DataFrame(rows)
 
 
 def outcome_table(of: dict) -> pd.DataFrame:
@@ -1062,7 +1089,10 @@ def build_paper1(df_bench, df_proto, df_imb, df_sub, df_temp, summary, df_assoc,
         f"clinical utility as net benefit in decision curves {cite('vickers')}. In a sensitivity analysis we repeated the "
         "leakage audit, benchmark, association analysis and temporal validation with two other outcome definitions. The "
         "broader definition also counts self-reported heart attack or angina as a case. The stricter one keeps the "
-        "original cases and removes controls who reported either condition. Figure 1 shows the study design."
+        "original cases and removes controls who reported either condition. A second sensitivity analysis applied the NHANES "
+        "examination weights with the survey strata and primary sampling units, following the CDC guidance for combining "
+        f"cycles {cite('nhanes')}. Intervals for that analysis come from a bootstrap that resamples sampling units within "
+        "strata (500 draws), and the odds ratios use standard errors clustered on sampling units. Figure 1 shows the study design."
     )
     add_native_figure(doc, lambda: F.design_p1(summary),
                       "Study design: cohort, leakage audit, leakage-free cross-validation, model families and evaluation.")
@@ -1181,6 +1211,32 @@ def build_paper1(df_bench, df_proto, df_imb, df_sub, df_temp, summary, df_assoc,
     add_df_table(doc, otab, "Sensitivity of the main results to the outcome definition. The two resampling columns refer to "
                             "the random forest of Table 1 and do not depend on the model named in the row.")
 
+    add_heading(doc, "4.2 Sensitivity to the survey weights", level=2)
+    wf = weights_facts()
+    wm, wp, wa = wf["models"], wf["prev"], wf["assoc"]
+    lw, xw = wm.loc[("Logistic regression (L2)", "weighted")], wm.loc[("XGBoost", "weighted")]
+    aw = wm.loc[("Age only (logistic)", "weighted")]
+    assert xw["AUROC"] > lw["AUROC"] > aw["AUROC"] and lw["Calibration-in-the-large lower"] < 0 < xw["Calibration-in-the-large lower"]
+    assert abs(xw["Calibration slope"] - 1) < abs(lw["Calibration slope"] - 1)          # stated as a change below
+    orw = lambda v: f"{wa.loc[v, 'OR weighted']:.2f}, 95% CI {wa.loc[v, 'Lower weighted']:.2f} to {wa.loc[v, 'Upper weighted']:.2f}"
+    doc.add_paragraph(
+        f"With the survey weights, the estimated prevalence of CHD was {wp.loc['weighted', 'Prevalence']:.2%} (95% CI "
+        f"{wp.loc['weighted', 'Lower']:.2%} to {wp.loc['weighted', 'Upper']:.2%}), against {wp.loc['unweighted', 'Prevalence']:.2%} "
+        f"in the unweighted sample. Discrimination was slightly higher with the weights (Table {doc._chd.n_tab + 1}). The AUROC "
+        f"was {xw['AUROC']:.3f} for XGBoost, {lw['AUROC']:.3f} for logistic regression and {aw['AUROC']:.3f} for age alone, so "
+        f"the ranking of the models did not change.")
+    doc.add_paragraph(
+        f"Calibration changed more. The calibration slope of logistic regression rose to {lw['Calibration slope']:.3f}, "
+        f"while that of XGBoost was {xw['Calibration slope']:.3f}, closer to 1. Calibration-in-the-large was "
+        f"{lw['Calibration-in-the-large']:+.3f} for logistic regression, with an interval that includes zero, and "
+        f"{xw['Calibration-in-the-large']:+.3f} for XGBoost (95% CI {xw['Calibration-in-the-large lower']:+.3f} to "
+        f"{xw['Calibration-in-the-large upper']:+.3f}), which means that XGBoost underestimated risk in the weighted "
+        f"population. The inverse associations remained for total cholesterol (OR per SD {orw('Total-Cholesterol')}), "
+        f"systolic blood pressure ({orw('Systolic')}) and resting pulse ({orw('X60-sec-pulse')}).")
+    add_df_table(doc, weights_table(wf), "Out-of-fold discrimination and calibration without and with the NHANES "
+                 "examination weights. Intervals for the weighted estimates come from 500 bootstrap draws of sampling units "
+                 "within strata.")
+
     add_heading(doc, "5. Planned Next-Phase Extensions (Future Work)", level=1)
     doc.add_paragraph(
         "The empirical scope of this manuscript is limited to centralized, leakage-free methodological benchmarking on "
@@ -1196,7 +1252,8 @@ def build_paper1(df_bench, df_proto, df_imb, df_sub, df_temp, summary, df_assoc,
     cite.write(doc)
     check_pointers(doc, {"Table 1": "Protocol", "Table 2": "Benchmark", "Table 3": "Subgroup", "Table 4": "Temporal",
                          "Figure 1": "Study design", "Figure 2": "NearMiss-2", "Figure 3": "ROC", "Figure 4": "decision curves",
-                         "Figure 5": "odds ratios", "Figure 6": "Temporal"})
+                         "Figure 5": "odds ratios", "Figure 6": "Temporal",
+                         "Table 5": "outcome definition", "Table 6": "examination weights"})
     return finish(doc, DOC_OUT / "Paper1_CHD_LeakageFree_v7.docx",
                   overview_p1(summary, df_proto, df_bench, df_temp, df_assoc, df_port, df_ref))
 
