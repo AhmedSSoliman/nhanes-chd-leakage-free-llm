@@ -238,6 +238,7 @@ def template_doc(title: str, subtitle: str, authors: str = "") -> Document:
     cp.title, cp.created, cp.modified, cp.revision = title, now, now, 1
     doc._chd = B.DocState()
     doc._blocks = {}                                             # "Table 1" -> its XML elements
+    doc._template = True                                         # supplementary tables go to a separate file
     return doc
 
 
@@ -418,7 +419,8 @@ def assemble(doc, spec: dict, cite) -> None:
         text(t, bold_lead=f"{lead}: ")
     page_break()
 
-    todo, used = dict(doc._blocks), {"Abstract"}
+    supplement = getattr(st, "supplement", [])
+    todo, used = {k: v for k, v in doc._blocks.items() if k not in supplement}, {"Abstract"}
     for heading, level, source in spec["plan"]:
         if heading:
             doc.add_heading(heading, level)
@@ -445,6 +447,8 @@ def assemble(doc, spec: dict, cite) -> None:
     assert set(sections) == used, f"sections left out: {set(sections) - used}"
     page_break()
     for lead, t in DECLARATIONS:
+        if lead == "Supplementary Material" and supplement:
+            t = f"Tables {supplement[0][6:]} to {supplement[-1][6:]} are provided in a separate supplementary file."
         text(t, bold_lead=f"{lead}: ")
     page_break()
     doc.add_heading("REFERENCES", 1)
@@ -478,6 +482,30 @@ def check(doc, spec: dict) -> None:
     assert missing <= derived, f"numbers that are not in the results: {missing - derived}"
 
 
+def save_supplement(doc, spec: dict) -> Path:
+    """Write the supplementary tables (already styled) to <paper>_supplementary.docx in the template's layout."""
+    import copy
+    sup = Document(str(TEMPLATE))
+    body = sup.element.body
+    for el in list(body):
+        if not el.tag.endswith("}sectPr"):
+            body.remove(el)
+    p = sup.add_paragraph()
+    r = p.add_run("Supplementary material")
+    r.bold, r.font.size = True, Pt(14)
+    sup.add_paragraph(spec["title"])
+    for label in doc._chd.supplement:
+        for el in doc._blocks[label]:
+            assert not el.xpath(".//pic:pic"), "pictures are not copied to the supplementary file"
+            body.insert(len(body) - 1, copy.deepcopy(el))
+    cp = sup.core_properties
+    cp.author = cp.last_modified_by = cp.keywords = cp.comments = ""
+    cp.title, cp.revision = "Supplementary material", 1
+    out = OUT / spec["file"].replace(".docx", "_supplementary.docx")
+    sup.save(str(out))
+    return out
+
+
 def build(spec: dict):
     """A replacement for the main builder's finish(): assemble in template order, check and save with image figures."""
     def finish(doc, out, overview):
@@ -486,6 +514,8 @@ def build(spec: dict):
         check(doc, spec)
         OUT.mkdir(parents=True, exist_ok=True)
         save_images(doc, doc._chd.charts, OUT / spec["file"], text_width=TEXT_WIDTH - 0.2)
+        if getattr(doc._chd, "supplement", None):
+            save_supplement(doc, spec)
         return OUT / spec["file"]
     return finish
 

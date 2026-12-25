@@ -186,6 +186,36 @@ def _bullets(doc: Document, items: list) -> None:
         doc.add_paragraph(t, style="List Bullet")
 
 
+P2_SUPPLEMENT = [5, 6, 7, 11, 13, 17]     # diagnostic tables of Paper 2 that go to the supplementary material
+
+
+def to_supplement(doc: Document, numbers: list) -> dict:
+    """Renumber the tables in `numbers` as S1, S2, ... and the others consecutively, in the captions and in every in-text
+    citation, then move the supplementary tables to the end under their own heading. Returns {old: new} labels."""
+    st = doc._chd
+    main = [n for n in range(1, st.n_tab + 1) if n not in numbers]
+    new = {**{n: str(i) for i, n in enumerate(main, 1)}, **{n: f"S{i}" for i, n in enumerate(numbers, 1)}}
+    cite_rx = re.compile(r"\bTable(s?) (\d+(?:(?:, | and )\d+)*)\b")
+
+    def renumber(text: str) -> str:
+        """Apply the new numbers to every 'Table n' and 'Tables n and m' in a text."""
+        return cite_rx.sub(lambda m: f"Table{m[1]} " + re.sub(r"\d+", lambda d: new[int(d[0])], m[2]), text)
+
+    for p in doc.paragraphs:
+        for run in p.runs:
+            if "Table" in run.text:
+                run.text = renumber(run.text)
+    st.items = [(g, k, pl, renumber(c) if k == "table" else c) for g, k, pl, c in st.items]
+    doc._blocks = {renumber(k): v for k, v in doc._blocks.items()}
+    st.supplement = [f"Table S{i}" for i in range(1, len(numbers) + 1)]
+    if not getattr(doc, "_template", False):           # the template builder writes them to a separate file instead
+        add_heading(doc, "Supplementary material", level=1, track=False)
+        for label in st.supplement:
+            for el in doc._blocks[label]:
+                doc.element.body.insert(len(doc.element.body) - 1, el)
+    return {f"Table {k}": f"Table {v}" for k, v in new.items()}
+
+
 def check_pointers(doc: Document, expected: dict) -> None:
     """Every table and figure must be cited in the text, and the fixed numbers in the text must match the captions."""
     st = doc._chd
@@ -316,7 +346,11 @@ def add_df_table(doc: Document, df: pd.DataFrame, caption: str, max_rows: int = 
     st.n_tab += 1
     cap = f"Table {st.n_tab}. {_strip_number(caption)}"
     st.items.append((_group(st.section), "table", (df, max_rows), cap))
+    n = len(doc.element.body)
     _render_table(doc, df, cap, max_rows)
+    if not hasattr(doc, "_blocks"):
+        doc._blocks = {}
+    doc._blocks[f"Table {st.n_tab}"] = [e for e in list(doc.element.body)[n - 1:] if not e.tag.endswith("}sectPr")]
 
 
 def _render_table(doc: Document, df: pd.DataFrame, caption: str, max_rows: int = None) -> None:
@@ -1859,6 +1893,11 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
                          "Figure 4": "Experiment C", "Figure 5": "Experiment D", "Figure 6": "Unified", "Figure 7": "learning curves",
                          "Figure 8": "top-k", "Figure 9": "Spearman", "Figure 10": "training rows", "Figure 11": "Reference label",
                          "Figure 12": "kappa by prompt", "Figure 13": "TreeSHAP importance", "Figure 14": "faithfulness"})
+    moved = to_supplement(doc, P2_SUPPLEMENT)
+    caps = {c.split(".")[0]: c for *_, c in doc._chd.items}
+    for old, words in {"Table 5": "Spearman correlation", "Table 13": "Reference labels", "Table 17": "two claim extractors",
+                       "Table 8": "Top-k", "Table 16": "faithfulness against"}.items():
+        assert words in caps[moved[old]], (old, moved[old], caps[moved[old]])
     return finish(doc, DOC_OUT / "Paper2_LLM_Evaluation_v7.docx",
                   overview_p2(model_names, df_pred, df_topk, df_critic_agg, df_faith, df_uni, df_eff, ss, cs))
 
