@@ -1357,6 +1357,8 @@ P2_REFS = {
     "xgboost": P1_REFS["xgboost"],
     "tabllm": "Hegselmann S, Buendia A, Lang H, Agrawal M, Jiang X, Sontag D. TabLLM: few-shot classification of tabular "
               "data with large language models. arXiv:2210.10723. 2022.",
+    "bigan": "Bigan E, Dufour S. Performance of large language models vs conventional machine learning for predicting "
+             "clinical outcomes with limited data: comparative study. JMIR AI. 2026;5:e83853. doi:10.2196/83853",
     "llmselect": "Jeong DP, Lipton ZC, Ravikumar P. LLM-Select: feature selection with large language models. "
                  "arXiv:2407.02694. 2024.",
     "llmlasso": "Zhang E, Goto R, Sagan N, et al. LLM-Lasso: a robust framework for domain-informed feature selection and "
@@ -1470,7 +1472,9 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
     doc.add_paragraph(
         f"Prediction. TabLLM turned table rows into text and classified them with a language model, which was fine-tuned "
         f"when labelled rows were used. It was competitive with gradient-boosted trees, especially when very few labelled "
-        f"rows were available {cite('tabllm')}. Examples placed in the prompt can improve a model without training "
+        f"rows were available {cite('tabllm')}. In three recent clinical datasets, a proprietary and an open-weight model "
+        f"outperformed conventional machine learning on average when fewer than 50 patients were available for training, and "
+        f"contextual information in the prompt was key to that advantage {cite('bigan')}. Examples placed in the prompt can improve a model without training "
         f"{cite('brown')}, but the result can move between near chance and near the best reported accuracy with the choice "
         f"and order of the examples {cite('zhao', 'lu')}.")
     doc.add_paragraph(
@@ -1818,7 +1822,9 @@ def build_paper2(model_names: list[str], df_pred, df_stack, df_eff, df_drv, df_t
         "probabilities were the better way to read them, but adding examples to the prompt never helped and erased "
         f"the signal of {f['model']}, which fell below chance with one fixed example set. Few-shot prompting is therefore "
         f"not a safe default, in line with earlier reports of unstable few-shot prompts {cite('zhao', 'lu')}. Each "
-        "configuration, including the choice of examples, needs its own check against labelled data.")
+        "configuration, including the choice of examples, needs its own check against labelled data. A recent comparison "
+        f"of two language models found an advantage over conventional machine learning below 50 training patients {cite('bigan')}. "
+        "Our classical learning curves start at 100 rows, so they do not test that range.")
     doc.add_paragraph(
         "Where the task rests on prior knowledge or on information handed to the model, results were better. Rankings "
         f"from variable names alone came close to LASSO, as LLM-Select reported for larger models {cite('llmselect')}, and "
